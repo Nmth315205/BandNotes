@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.jpg" width="100%" alt="BandNotes — iPhone & Xiaomi Wearables (Vela OS) Showcase" />
+  <img src="assets/banner-vela.jpg" width="100%" alt="BandNotes — iPhone & Xiaomi Wearables (Vela OS) Showcase" />
 </p>
 
 <h1 align="center">BandNotes</h1>
@@ -92,7 +92,7 @@ Khi trích xuất thành công, ô `AuthKey` sẽ tự động điền và hiệ
 ```text
 .
 ├── assets/
-│   ├── banner.jpg                   # Banner giới thiệu giao diện iPhone & Xiaomi Wearables
+│   ├── banner-vela.jpg              # Banner giới thiệu giao diện iPhone & Xiaomi Wearables
 │   └── BandNotes-AppIcon-1024.png   # Icon 1024x1024 cho iPhone / ESign
 ├── band-quickapp/                   # QuickApp cho thiết bị đeo Xiaomi Vela OS
 │   ├── package.json                 # Biên dịch & ký .rpk bằng aiot-toolkit
