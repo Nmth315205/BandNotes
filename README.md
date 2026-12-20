@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/BandNotes-AppIcon-1024.png" width="120" height="120" alt="BandNotes App Icon" />
+  <img src="assets/banner.jpg" width="100%" alt="BandNotes — iPhone & Xiaomi Smart Band 11 Showcase" />
 </p>
 
 <h1 align="center">BandNotes</h1>
@@ -90,6 +90,7 @@ Khi trích xuất thành công, ô `AuthKey` sẽ tự động điền và hiệ
 ```text
 .
 ├── assets/
+│   ├── banner.jpg                   # Banner giới thiệu giao diện iPhone & Mi Band 11
 │   └── BandNotes-AppIcon-1024.png   # Icon 1024x1024 cho iPhone / ESign
 ├── band-quickapp/                   # QuickApp cho Mi Band 11 (Xiaomi Vela OS)
 │   ├── package.json                 # Biên dịch & ký .rpk bằng aiot-toolkit
