@@ -1,0 +1,1 @@
+# CI copies the signed BandNotes.rpk built by aiot-toolkit into this folder before XcodeGen/xcodebuild.

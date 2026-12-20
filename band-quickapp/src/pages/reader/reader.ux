@@ -1,0 +1,244 @@
+<template>
+  <div class="root">
+    <div class="top-bar">
+      <div class="back-btn" onclick="goBack">
+        <text class="back-icon">‹</text>
+      </div>
+      <div class="title-wrap">
+        <text class="doc-title">{{ title }}</text>
+        <text class="doc-tag" if="{{ tag }}">#{{ tag }}</text>
+      </div>
+    </div>
+
+    <div class="empty-wrap" if="{{ paragraphs.length === 0 }}">
+      <text class="empty-text">Văn bản trống</text>
+    </div>
+
+    <list class="reader-list" if="{{ paragraphs.length > 0 }}">
+      <list-item type="para" class="para-item" for="{{ paragraphs }}">
+        <text class="para-text {{ fontClass }}">{{ $item }}</text>
+      </list-item>
+      <list-item type="end-spacer" class="end-spacer">
+        <text class="end-mark">— Hết —</text>
+      </list-item>
+    </list>
+
+    <div class="bottom-bar">
+      <div class="ctrl-btn" onclick="cycleFontSize">
+        <text class="ctrl-text">Cỡ {{ fontSize }}</text>
+      </div>
+      <div class="ctrl-btn {{ keepOn ? 'ctrl-btn-on' : '' }}" onclick="toggleKeepOn">
+        <text class="ctrl-text {{ keepOn ? 'ctrl-text-on' : '' }}">{{ keepOn ? '☀ Sáng' : '☀ Tự tắt' }}</text>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script>
+import router from '@system.router'
+import brightness from '@system.brightness'
+import { loadNoteBody, loadPrefs, savePrefs } from '../../common/noteStore'
+
+export default {
+  protected: {
+    id: '',
+    title: 'Ghi chú',
+    tag: '',
+    pin: 0
+  },
+  private: {
+    paragraphs: [],
+    fontSize: 'M',
+    keepOn: false
+  },
+  computed: {
+    fontClass() {
+      if (this.fontSize === 'S') return 'font-s'
+      if (this.fontSize === 'L') return 'font-l'
+      return 'font-m'
+    }
+  },
+  onInit() {
+    this.loadContent()
+  },
+  onShow() {
+    this.loadContent()
+  },
+  onDestroy() {
+    if (this.keepOn) {
+      this.setKeepScreen(false)
+    }
+  },
+  loadContent() {
+    loadPrefs().then(prefs => {
+      this.fontSize = prefs.fontSize
+    })
+    if (this.id) {
+      loadNoteBody(this.id).then(doc => {
+        this.paragraphs = doc.paragraphs || []
+      })
+    }
+  },
+  cycleFontSize() {
+    const order = ['S', 'M', 'L']
+    const idx = order.indexOf(this.fontSize)
+    this.fontSize = order[(idx + 1) % order.length]
+    savePrefs({ fontSize: this.fontSize })
+  },
+  toggleKeepOn() {
+    this.setKeepScreen(!this.keepOn)
+  },
+  setKeepScreen(enabled) {
+    this.keepOn = !!enabled
+    try {
+      brightness.setKeepScreenOn({ keepScreenOn: this.keepOn })
+    } catch (e) {
+      // Ignore simulator errors.
+    }
+  },
+  goBack() {
+    router.back()
+  }
+}
+</script>
+
+<style>
+.root {
+  width: 212px;
+  height: 520px;
+  background-color: #000000;
+  flex-direction: column;
+  padding-top: 32px;
+  padding-bottom: 26px;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+.top-bar {
+  flex-direction: row;
+  align-items: center;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom-width: 1px;
+  border-bottom-color: #27272a;
+}
+
+.back-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 16px;
+  background-color: #18181b;
+  justify-content: center;
+  align-items: center;
+  margin-right: 8px;
+}
+
+.back-icon {
+  color: #ffffff;
+  font-size: 22px;
+}
+
+.title-wrap {
+  flex: 1;
+  flex-direction: column;
+}
+
+.doc-title {
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: bold;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.doc-tag {
+  color: #38bdf8;
+  font-size: 12px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.reader-list {
+  flex: 1;
+  width: 192px;
+}
+
+.para-item {
+  width: 192px;
+  margin-bottom: 12px;
+}
+
+.para-text {
+  color: #e4e4e7;
+  width: 192px;
+}
+
+.font-s {
+  font-size: 17px;
+  line-height: 24px;
+}
+
+.font-m {
+  font-size: 21px;
+  line-height: 29px;
+}
+
+.font-l {
+  font-size: 25px;
+  line-height: 35px;
+}
+
+.end-spacer {
+  width: 192px;
+  padding-top: 8px;
+  padding-bottom: 16px;
+  justify-content: center;
+  align-items: center;
+}
+
+.end-mark {
+  color: #52525b;
+  font-size: 14px;
+  text-align: center;
+}
+
+.empty-wrap {
+  flex: 1;
+  justify-content: center;
+  align-items: center;
+}
+
+.empty-text {
+  color: #71717a;
+  font-size: 16px;
+}
+
+.bottom-bar {
+  flex-direction: row;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+
+.ctrl-btn {
+  width: 92px;
+  height: 34px;
+  border-radius: 17px;
+  background-color: #18181b;
+  justify-content: center;
+  align-items: center;
+}
+
+.ctrl-btn-on {
+  background-color: #0ea5e9;
+}
+
+.ctrl-text {
+  color: #d4d4d8;
+  font-size: 14px;
+}
+
+.ctrl-text-on {
+  color: #000000;
+  font-weight: bold;
+}
+</style>

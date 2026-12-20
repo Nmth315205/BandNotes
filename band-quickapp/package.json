@@ -1,0 +1,14 @@
+{
+  "name": "band11-notes-quickapp",
+  "version": "1.0.0",
+  "description": "Lightweight plain-text note reader QuickApp for Xiaomi Smart Band 11 (Vela OS)",
+  "private": true,
+  "scripts": {
+    "build": "aiot build",
+    "release": "aiot release",
+    "test": "node --test tests/quickapp.test.js"
+  },
+  "devDependencies": {
+    "aiot-toolkit": "^2.0.5"
+  }
+}

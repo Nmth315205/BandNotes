@@ -1,0 +1,52 @@
+{
+  "package": "com.band11.notes",
+  "name": "BandNotes",
+  "versionName": "1.0.2",
+  "versionCode": 3,
+  "minPlatformVersion": 1000,
+  "icon": "/common/logo.png",
+  "deviceTypeList": [
+    "watch"
+  ],
+  "features": [
+    {
+      "name": "system.file"
+    },
+    {
+      "name": "system.interconnect"
+    },
+    {
+      "name": "system.storage"
+    },
+    {
+      "name": "system.brightness"
+    },
+    {
+      "name": "system.vibrator"
+    },
+    {
+      "name": "system.router"
+    }
+  ],
+  "config": {
+    "logLevel": "log",
+    "designWidth": 212
+  },
+  "router": {
+    "entry": "pages/home",
+    "pages": {
+      "pages/home": {
+        "component": "home"
+      },
+      "pages/reader": {
+        "component": "reader"
+      },
+      "pages/sync": {
+        "component": "sync"
+      }
+    }
+  },
+  "display": {
+    "backgroundColor": "#000000"
+  }
+}

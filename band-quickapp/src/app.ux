@@ -1,0 +1,12 @@
+<script>
+import { initInterconnect } from './common/interconnectBridge'
+
+export default {
+  onCreate() {
+    initInterconnect()
+  },
+  onDestroy() {
+    // Interconnect is managed by the Vela runtime lifecycle.
+  }
+}
+</script>

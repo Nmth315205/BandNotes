@@ -1,0 +1,15 @@
+# Node / QuickApp
+band-quickapp/node_modules/
+band-quickapp/dist/
+band-quickapp/build/
+
+# Xcode / iOS
+ios-app/BandNotes.xcodeproj/
+ios-app/build/
+ios-app/DerivedData/
+ios-app/BandNotes/Resources/BandNotes.rpk
+
+# OS / IDE
+.DS_Store
+.idea/
+*.xcuserstate
