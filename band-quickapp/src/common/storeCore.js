@@ -17,7 +17,9 @@ export function sortNotes(list) {
     if (pinDiff !== 0) return pinDiff
     const timeDiff = (b.updatedAt || 0) - (a.updatedAt || 0)
     if (timeDiff !== 0) return timeDiff
-    return String(a.title || '').localeCompare(String(b.title || ''))
+    const ta = String(a.title || '')
+    const tb = String(b.title || '')
+    return ta < tb ? -1 : (ta > tb ? 1 : 0)
   })
   return arr
 }
@@ -33,7 +35,7 @@ export function extractTags(list) {
       tags.push(tag)
     }
   }
-  tags.sort((a, b) => a.localeCompare(b))
+  tags.sort((a, b) => (a < b ? -1 : (a > b ? 1 : 0)))
   return tags
 }
 

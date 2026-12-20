@@ -11,12 +11,16 @@ import {
   saveSyncStatus
 } from './noteStore'
 
-const APP_VERSION = '1.0.1'
-let conn = null
-let uploadSession = null
-const listeners = []
+const APP_VERSION = '1.0.3'
+const _root = typeof globalThis !== 'undefined' ? globalThis : {}
+const _shared = _root.__bandnotesBridgeState || (_root.__bandnotesBridgeState = {
+  conn: null,
+  uploadSession: null,
+  listeners: []
+})
 
 function emitChange(eventName, detail) {
+  const listeners = _shared.listeners
   for (let i = 0; i < listeners.length; i++) {
     try {
       listeners[i](eventName, detail || {})
@@ -28,6 +32,7 @@ function emitChange(eventName, detail) {
 
 export function subscribeSyncEvents(listener) {
   if (typeof listener !== 'function') return () => {}
+  const listeners = _shared.listeners
   if (listeners.indexOf(listener) === -1) {
     listeners.push(listener)
   }
@@ -39,9 +44,9 @@ export function subscribeSyncEvents(listener) {
 
 // CRITICAL on Xiaomi Vela OS: conn.send({ data }) MUST receive a plain JS Object (NOT a JSON string)!
 function sendReply(obj) {
-  if (!conn) return
+  if (!_shared.conn) return
   try {
-    conn.send({
+    _shared.conn.send({
       data: obj,
       fail: (err, code) => {
         console.error('[BandNotes] interconnect send fail', code, err)
@@ -103,7 +108,7 @@ function handleMessage(rawData) {
 
   if (cmd === 'doc_start') {
     const totalChunks = Math.max(0, Number(msg.totalChunks || 0))
-    uploadSession = {
+    _shared.uploadSession = {
       id: String(msg.id || ''),
       title: String(msg.title || 'Không tiêu đề'),
       tag: String(msg.tag || '').trim(),
@@ -116,13 +121,14 @@ function handleMessage(rawData) {
       received: 0,
       chunks: new Array(totalChunks)
     }
-    saveSyncStatus({ connected: true, lastEvent: `Đang nhận: ${uploadSession.title}` })
-    sendReply({ cmd: 'doc_ready', id: uploadSession.id })
-    emitChange('progress', { title: uploadSession.title, received: 0, total: totalChunks })
+    saveSyncStatus({ connected: true, lastEvent: `Đang nhận: ${_shared.uploadSession.title}` })
+    sendReply({ cmd: 'doc_ready', id: _shared.uploadSession.id })
+    emitChange('progress', { title: _shared.uploadSession.title, received: 0, total: totalChunks })
     return
   }
 
   if (cmd === 'doc_chunk') {
+    const uploadSession = _shared.uploadSession
     if (!uploadSession || uploadSession.id !== String(msg.id || '')) return
     const idx = Number(msg.index)
     if (idx >= 0 && idx < uploadSession.totalChunks) {
@@ -141,12 +147,12 @@ function handleMessage(rawData) {
   }
 
   if (cmd === 'doc_commit') {
-    if (!uploadSession || uploadSession.id !== String(msg.id || '')) {
+    if (!_shared.uploadSession || _shared.uploadSession.id !== String(msg.id || '')) {
       sendReply({ cmd: 'doc_error', id: String(msg.id || ''), reason: 'no_session' })
       return
     }
-    const session = uploadSession
-    uploadSession = null
+    const session = _shared.uploadSession
+    _shared.uploadSession = null
 
     for (let i = 0; i < session.totalChunks; i++) {
       if (typeof session.chunks[i] !== 'string') {
@@ -238,9 +244,10 @@ function handleMessage(rawData) {
 
 export function initInterconnect() {
   try {
-    if (!conn) {
-      conn = interconnect.instance()
+    if (!_shared.conn) {
+      _shared.conn = interconnect.instance()
     }
+    const conn = _shared.conn
     conn.getReadyState({
       success: data => {
         const isOpen = !!(data && data.status === 1)
@@ -253,12 +260,12 @@ export function initInterconnect() {
       emitChange('status', { connected: true })
     }
     conn.onclose = () => {
-      uploadSession = null
+      _shared.uploadSession = null
       saveSyncStatus({ connected: false, lastEvent: 'Đã ngắt kết nối' })
       emitChange('status', { connected: false })
     }
     conn.onerror = () => {
-      uploadSession = null
+      _shared.uploadSession = null
       saveSyncStatus({ connected: false, lastEvent: 'Lỗi kết nối BLE' })
       emitChange('status', { connected: false })
     }
@@ -268,5 +275,5 @@ export function initInterconnect() {
   } catch (e) {
     // Allow graceful fallback if simulator lacks interconnect.
   }
-  return conn
+  return _shared.conn
 }

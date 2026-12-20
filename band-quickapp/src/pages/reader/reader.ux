@@ -14,14 +14,14 @@
       <text class="empty-text">Văn bản trống</text>
     </div>
 
-    <list class="reader-list" if="{{ paragraphs.length > 0 }}">
-      <list-item type="para" class="para-item" for="{{ paragraphs }}">
-        <text class="para-text {{ fontClass }}">{{ $item }}</text>
-      </list-item>
-      <list-item type="end-spacer" class="end-spacer">
+    <scroll class="reader-scroll" scroll-y="true" if="{{ paragraphs.length > 0 }}">
+      <div class="para-item" for="{{ (idx, para) in paragraphs }}">
+        <text class="para-text {{ fontClass }}">{{ para }}</text>
+      </div>
+      <div class="end-spacer">
         <text class="end-mark">— Hết —</text>
-      </list-item>
-    </list>
+      </div>
+    </scroll>
 
     <div class="bottom-bar">
       <div class="ctrl-btn" onclick="cycleFontSize">
@@ -44,19 +44,13 @@ export default {
     id: '',
     title: 'Ghi chú',
     tag: '',
-    pin: 0
+    pin: '0'
   },
   private: {
     paragraphs: [],
     fontSize: 'M',
+    fontClass: 'font-m',
     keepOn: false
-  },
-  computed: {
-    fontClass() {
-      if (this.fontSize === 'S') return 'font-s'
-      if (this.fontSize === 'L') return 'font-l'
-      return 'font-m'
-    }
   },
   onInit() {
     this.loadContent()
@@ -69,13 +63,24 @@ export default {
       this.setKeepScreen(false)
     }
   },
+  syncFontClass() {
+    if (this.fontSize === 'S') {
+      this.fontClass = 'font-s'
+    } else if (this.fontSize === 'L') {
+      this.fontClass = 'font-l'
+    } else {
+      this.fontClass = 'font-m'
+    }
+  },
   loadContent() {
+    const self = this
     loadPrefs().then(prefs => {
-      this.fontSize = prefs.fontSize
+      self.fontSize = prefs.fontSize
+      self.syncFontClass()
     })
     if (this.id) {
       loadNoteBody(this.id).then(doc => {
-        this.paragraphs = doc.paragraphs || []
+        self.paragraphs = doc.paragraphs || []
       })
     }
   },
@@ -83,6 +88,7 @@ export default {
     const order = ['S', 'M', 'L']
     const idx = order.indexOf(this.fontSize)
     this.fontSize = order[(idx + 1) % order.length]
+    this.syncFontClass()
     savePrefs({ fontSize: this.fontSize })
   },
   toggleKeepOn() {
@@ -158,19 +164,20 @@ export default {
   text-overflow: ellipsis;
 }
 
-.reader-list {
+.reader-scroll {
   flex: 1;
   width: 192px;
+  flex-direction: column;
 }
 
 .para-item {
-  width: 192px;
+  width: 188px;
   margin-bottom: 12px;
 }
 
 .para-text {
   color: #e4e4e7;
-  width: 192px;
+  width: 188px;
 }
 
 .font-s {

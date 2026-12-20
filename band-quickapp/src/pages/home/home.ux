@@ -25,20 +25,18 @@
       <text class="empty-desc">Mở app BandNotes trên iPhone để đồng bộ văn bản lên đồng hồ.</text>
     </div>
 
-    <list class="note-list" if="{{ filteredNotes.length > 0 }}">
-      <list-item type="note-card" class="note-item" for="{{ filteredNotes }}" onclick="openNote($item)">
-        <div class="card">
-          <div class="card-top">
-            <text class="pin-star" if="{{ $item.pin }}">★</text>
-            <text class="card-title">{{ $item.title }}</text>
-          </div>
-          <div class="card-meta">
-            <text class="card-tag" if="{{ $item.tag }}">#{{ $item.tag }}</text>
-            <text class="card-chars">{{ $item.chars }} kt</text>
-          </div>
+    <scroll class="note-scroll" scroll-y="true" if="{{ filteredNotes.length > 0 }}">
+      <div class="card" for="{{ (idx, item) in filteredNotes }}" onclick="openNote(idx)">
+        <div class="card-top" onclick="openNote(idx)">
+          <text class="pin-star" if="{{ item.pin === 1 }}" onclick="openNote(idx)">★</text>
+          <text class="card-title" onclick="openNote(idx)">{{ item.title }}</text>
         </div>
-      </list-item>
-    </list>
+        <div class="card-meta" onclick="openNote(idx)">
+          <text class="card-tag" if="{{ item.tag !== '' }}" onclick="openNote(idx)">#{{ item.tag }}</text>
+          <text class="card-chars" onclick="openNote(idx)">{{ item.chars }} kt</text>
+        </div>
+      </div>
+    </scroll>
 
     <div class="footer">
       <div class="sync-btn" onclick="openSync">
@@ -62,31 +60,24 @@ export default {
     tags: [],
     activeFilter: '__ALL__',
     tagIndex: -1,
+    activeTagLabel: 'Chọn thẻ',
+    emptyTitle: 'Chưa có văn bản',
     connected: false,
     unsub: null
   },
-  computed: {
-    activeTagLabel() {
-      if (this.tagIndex >= 0 && this.tagIndex < this.tags.length) {
-        return this.tags[this.tagIndex]
-      }
-      return 'Chọn thẻ'
-    },
-    emptyTitle() {
-      if (this.activeFilter === '__PIN__') return 'Chưa có bài ghim'
-      if (this.tagIndex >= 0) return 'Không có bài thuộc thẻ này'
-      return 'Chưa có văn bản'
-    }
-  },
   onInit() {
+    const self = this
     initInterconnect()
     this.unsub = subscribeSyncEvents((evt, detail) => {
       if (evt === 'notes_updated' || evt === 'sync_complete') {
-        this.refreshData()
+        self.refreshData()
       } else if (evt === 'status' && detail) {
-        this.connected = !!detail.connected
+        self.connected = !!detail.connected
       }
     })
+    this.refreshData()
+  },
+  onReady() {
     this.refreshData()
   },
   onShow() {
@@ -100,23 +91,36 @@ export default {
     }
   },
   refreshData() {
+    const self = this
     loadIndex().then(list => {
-      this.allNotes = list
-      this.tags = extractTags(list)
-      if (this.tagIndex >= this.tags.length) {
-        this.tagIndex = -1
-        if (this.activeFilter !== '__ALL__' && this.activeFilter !== '__PIN__') {
-          this.activeFilter = '__ALL__'
+      self.allNotes = list || []
+      self.tags = extractTags(self.allNotes)
+      if (self.tagIndex >= self.tags.length) {
+        self.tagIndex = -1
+        if (self.activeFilter !== '__ALL__' && self.activeFilter !== '__PIN__') {
+          self.activeFilter = '__ALL__'
         }
       }
-      this.applyFilter()
+      self.applyFilter()
     })
     loadSyncStatus().then(st => {
-      this.connected = !!st.connected
+      self.connected = !!st.connected
     })
   },
   applyFilter() {
     this.filteredNotes = filterNotes(this.allNotes, this.activeFilter)
+    if (this.tagIndex >= 0 && this.tagIndex < this.tags.length) {
+      this.activeTagLabel = this.tags[this.tagIndex]
+    } else {
+      this.activeTagLabel = 'Chọn thẻ'
+    }
+    if (this.activeFilter === '__PIN__') {
+      this.emptyTitle = 'Chưa có bài ghim'
+    } else if (this.tagIndex >= 0) {
+      this.emptyTitle = 'Không có bài thuộc thẻ này'
+    } else {
+      this.emptyTitle = 'Chưa có văn bản'
+    }
   },
   selectAll() {
     this.tagIndex = -1
@@ -134,14 +138,18 @@ export default {
     this.activeFilter = this.tags[this.tagIndex]
     this.applyFilter()
   },
-  openNote(item) {
+  openNote(index) {
+    const idx = Number(index)
+    const safeIdx = isNaN(idx) ? 0 : Math.max(0, Math.min(idx, this.filteredNotes.length - 1))
+    const item = this.filteredNotes[safeIdx]
+    if (!item) return
     router.push({
       uri: 'pages/reader',
       params: {
-        id: item.id,
-        title: item.title,
-        tag: item.tag || '',
-        pin: item.pin ? 1 : 0
+        id: String(item.id || ''),
+        title: String(item.title || 'Ghi chú'),
+        tag: String(item.tag || ''),
+        pin: String(item.pin ? 1 : 0)
       }
     })
   },
@@ -258,25 +266,24 @@ export default {
   font-size: 16px;
 }
 
-.note-list {
+.note-scroll {
   flex: 1;
   width: 192px;
-}
-
-.note-item {
-  width: 192px;
-  margin-bottom: 8px;
+  flex-direction: column;
+  align-items: center;
 }
 
 .card {
-  width: 192px;
-  background-color: #141417;
+  width: 188px;
+  background-color: #18181c;
   border-radius: 14px;
   padding: 10px;
+  margin-bottom: 8px;
   flex-direction: column;
 }
 
 .card-top {
+  width: 168px;
   flex-direction: row;
   align-items: flex-start;
 }
@@ -292,10 +299,11 @@ export default {
   font-size: 18px;
   lines: 2;
   text-overflow: ellipsis;
-  flex: 1;
+  width: 150px;
 }
 
 .card-meta {
+  width: 168px;
   flex-direction: row;
   justify-content: space-between;
   align-items: center;

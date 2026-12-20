@@ -53,25 +53,21 @@ export default {
     count: 0,
     pinnedCount: 0,
     totalBytes: 0,
+    sizeLabel: '0 B',
     unsub: null
   },
-  computed: {
-    sizeLabel() {
-      if (this.totalBytes < 1024) return `${this.totalBytes} B`
-      return `${(this.totalBytes / 1024).toFixed(1)} KB`
-    }
-  },
   onInit() {
+    const self = this
     initInterconnect()
     this.unsub = subscribeSyncEvents((evt, detail) => {
       if (evt === 'progress' && detail) {
-        this.progressText = `${detail.received}/${detail.total} gói`
+        self.progressText = `${detail.received}/${detail.total} gói`
       } else if (evt === 'sync_complete' || evt === 'notes_updated') {
-        this.progressText = ''
-        this.refresh()
+        self.progressText = ''
+        self.refresh()
       } else if (evt === 'status' && detail) {
-        this.connected = !!detail.connected
-        this.refresh()
+        self.connected = !!detail.connected
+        self.refresh()
       }
     })
     this.refresh()
@@ -87,15 +83,19 @@ export default {
     }
   },
   refresh() {
+    const self = this
     loadIndex().then(list => {
       const stats = computeStorageStats(list)
-      this.count = stats.count
-      this.pinnedCount = stats.pinnedCount
-      this.totalBytes = stats.totalBytes
+      self.count = stats.count
+      self.pinnedCount = stats.pinnedCount
+      self.totalBytes = stats.totalBytes
+      self.sizeLabel = stats.totalBytes < 1024
+        ? `${stats.totalBytes} B`
+        : `${(stats.totalBytes / 1024).toFixed(1)} KB`
     })
     loadSyncStatus().then(st => {
-      this.connected = !!st.connected
-      this.lastEvent = st.lastEvent || 'Sẵn sàng'
+      self.connected = !!st.connected
+      self.lastEvent = st.lastEvent || 'Sẵn sàng'
     })
   },
   goBack() {
