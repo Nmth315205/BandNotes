@@ -9,16 +9,33 @@ public struct MiWearSessionKeys: Equatable, Sendable {
     public let encNonce: Data    // Phone -> Watch prefix (4B)
 }
 
+/// Post-auth cipher modes across Xiaomi Vela / MiWear wearable lineages (Band 8 / 9 / 10 / 11 & Watch).
 public enum MiWearPostAuthCipherMode: String, CaseIterable, Sendable {
-    case velaV5CTR = "VelaV5-CTR(IV=key)"
-    case ccmCounter0 = "MiWear-CCM(ctr=0)"
-    case ccmCounter1 = "MiWear-CCM(ctr=1)"
-    case plain = "Plain(op=1)"
+    case velaV5CTR        = "VelaV5-CTR(IV=key)"
+    case miWearCTRNonceBE = "MiWear-CTR(IV=nonce+BE)"
+    case miWearCTRNonceLE = "MiWear-CTR(IV=nonce+LE)"
+    case ccmSequenceLE    = "MiWear-CCM(ctr=seq)"
+    case ccmCounter0      = "MiWear-CCM(ctr=0)"
+    case ccmCounter1      = "MiWear-CCM(ctr=1)"
+    case ccmCounter0BE    = "MiWear-CCM(ctr=0,BE)"
+    case ccmTag8LE        = "MiWear-CCM(tag=8)"
+    case miWearCTRZeroIV  = "MiWear-CTR(IV=0)"
+    case plain            = "Plain(op=1)"
 
     public var opcode: UInt8 {
+        self == .plain ? 1 : 2
+    }
+
+    public var isEncrypted: Bool {
+        self != .plain
+    }
+
+    public var isCCM: Bool {
         switch self {
-        case .plain: return 1
-        default: return 2
+        case .ccmSequenceLE, .ccmCounter0, .ccmCounter1, .ccmCounter0BE, .ccmTag8LE:
+            return true
+        default:
+            return false
         }
     }
 }
@@ -175,18 +192,44 @@ public enum MiWearCrypto {
         return Data(output.prefix(moved))
     }
 
-    // MARK: - AES-128-CCM (RFC 3610: 12B nonce, L=3, 4B tag, empty AAD)
-    public static func buildCCMNonce(prefix4: Data, counter: UInt32) -> [UInt8] {
+    public static func buildCTRNonceIV(prefix4: Data, counter: UInt32, bigEndian: Bool) -> Data {
+        var iv = [UInt8](repeating: 0, count: 16)
+        let p = [UInt8](prefix4)
+        for i in 0..<min(4, p.count) {
+            iv[i] = p[i]
+        }
+        if bigEndian {
+            iv[12] = UInt8((counter >> 24) & 0xFF)
+            iv[13] = UInt8((counter >> 16) & 0xFF)
+            iv[14] = UInt8((counter >> 8) & 0xFF)
+            iv[15] = UInt8(counter & 0xFF)
+        } else {
+            iv[8]  = UInt8(counter & 0xFF)
+            iv[9]  = UInt8((counter >> 8) & 0xFF)
+            iv[10] = UInt8((counter >> 16) & 0xFF)
+            iv[11] = UInt8((counter >> 24) & 0xFF)
+        }
+        return Data(iv)
+    }
+
+    // MARK: - AES-128-CCM (RFC 3610: 12B nonce, L=3, configurable 4B/8B tag & LE/BE counter, empty AAD)
+    public static func buildCCMNonce(prefix4: Data, counter: UInt32, bigEndianCounter: Bool = false) -> [UInt8] {
         var nonce = [UInt8](repeating: 0, count: 12)
         let p = [UInt8](prefix4)
         for i in 0..<min(4, p.count) {
             nonce[i] = p[i]
         }
-        // Bytes 4..7 remain 0x00; bytes 8..11 are Little-Endian counter
-        nonce[8] = UInt8(counter & 0xFF)
-        nonce[9] = UInt8((counter >> 8) & 0xFF)
-        nonce[10] = UInt8((counter >> 16) & 0xFF)
-        nonce[11] = UInt8((counter >> 24) & 0xFF)
+        if bigEndianCounter {
+            nonce[8]  = UInt8((counter >> 24) & 0xFF)
+            nonce[9]  = UInt8((counter >> 16) & 0xFF)
+            nonce[10] = UInt8((counter >> 8) & 0xFF)
+            nonce[11] = UInt8(counter & 0xFF)
+        } else {
+            nonce[8]  = UInt8(counter & 0xFF)
+            nonce[9]  = UInt8((counter >> 8) & 0xFF)
+            nonce[10] = UInt8((counter >> 16) & 0xFF)
+            nonce[11] = UInt8((counter >> 24) & 0xFF)
+        }
         return nonce
     }
 
@@ -194,16 +237,19 @@ public enum MiWearCrypto {
         plaintext: Data,
         key: Data,
         noncePrefix4: Data,
-        counter: UInt32
+        counter: UInt32,
+        tagLength: Int = 4,
+        bigEndianCounter: Bool = false
     ) -> Data {
         let keyBytes = [UInt8](key)
         let ptBytes = [UInt8](plaintext)
-        let nonce12 = buildCCMNonce(prefix4: noncePrefix4, counter: counter)
+        let nonce12 = buildCCMNonce(prefix4: noncePrefix4, counter: counter, bigEndianCounter: bigEndianCounter)
         let length = ptBytes.count
+        let mPrime = UInt8((tagLength - 2) / 2)
 
-        // CBC-MAC B_0: flags = 0x0A (Adata=0, M'=1 for tag=4, L'=2 for L=3)
+        // CBC-MAC B_0: flags = (Adata=0 << 6) | (M' << 3) | (L'=2 for L=3)
         var b0 = [UInt8](repeating: 0, count: 16)
-        b0[0] = 0x0A
+        b0[0] = (mPrime << 3) | 0x02
         for i in 0..<12 { b0[1 + i] = nonce12[i] }
         b0[13] = UInt8((length >> 16) & 0xFF)
         b0[14] = UInt8((length >> 8) & 0xFF)
@@ -223,15 +269,15 @@ public enum MiWearCrypto {
             x = aes128ECBBlock(block, key: keyBytes)
             offset += 16
         }
-        let rawTag = Array(x[0..<4])
+        let rawTag = Array(x[0..<tagLength])
 
         // CTR encryption: A_0 for tag, A_1.. for payload
         var a0 = [UInt8](repeating: 0, count: 16)
         a0[0] = 0x02
         for i in 0..<12 { a0[1 + i] = nonce12[i] }
         let s0 = aes128ECBBlock(a0, key: keyBytes)
-        var encTag = [UInt8](repeating: 0, count: 4)
-        for i in 0..<4 { encTag[i] = rawTag[i] ^ s0[i] }
+        var encTag = [UInt8](repeating: 0, count: tagLength)
+        for i in 0..<tagLength { encTag[i] = rawTag[i] ^ s0[i] }
 
         var ciphertext = [UInt8](repeating: 0, count: length)
         var blockIdx: UInt32 = 1
@@ -261,22 +307,25 @@ public enum MiWearCrypto {
         ciphertextWithTag: Data,
         key: Data,
         noncePrefix4: Data,
-        counter: UInt32
+        counter: UInt32,
+        tagLength: Int = 4,
+        bigEndianCounter: Bool = false
     ) -> Data? {
         let bytes = [UInt8](ciphertextWithTag)
-        guard bytes.count >= 4 else { return nil }
+        guard bytes.count >= tagLength else { return nil }
         let keyBytes = [UInt8](key)
-        let nonce12 = buildCCMNonce(prefix4: noncePrefix4, counter: counter)
-        let length = bytes.count - 4
+        let nonce12 = buildCCMNonce(prefix4: noncePrefix4, counter: counter, bigEndianCounter: bigEndianCounter)
+        let length = bytes.count - tagLength
         let ctBytes = Array(bytes[0..<length])
         let encTag = Array(bytes[length..<bytes.count])
+        let mPrime = UInt8((tagLength - 2) / 2)
 
         var a0 = [UInt8](repeating: 0, count: 16)
         a0[0] = 0x02
         for i in 0..<12 { a0[1 + i] = nonce12[i] }
         let s0 = aes128ECBBlock(a0, key: keyBytes)
-        var expectedTag = [UInt8](repeating: 0, count: 4)
-        for i in 0..<4 { expectedTag[i] = encTag[i] ^ s0[i] }
+        var expectedTag = [UInt8](repeating: 0, count: tagLength)
+        for i in 0..<tagLength { expectedTag[i] = encTag[i] ^ s0[i] }
 
         var plaintext = [UInt8](repeating: 0, count: length)
         var blockIdx: UInt32 = 1
@@ -299,7 +348,7 @@ public enum MiWearCrypto {
 
         // Recompute CBC-MAC over recovered plaintext
         var b0 = [UInt8](repeating: 0, count: 16)
-        b0[0] = 0x0A
+        b0[0] = (mPrime << 3) | 0x02
         for i in 0..<12 { b0[1 + i] = nonce12[i] }
         b0[13] = UInt8((length >> 16) & 0xFF)
         b0[14] = UInt8((length >> 8) & 0xFF)
@@ -322,11 +371,78 @@ public enum MiWearCrypto {
 
         // Constant-time tag verification
         var diff: UInt8 = 0
-        for i in 0..<4 {
+        for i in 0..<tagLength {
             diff |= (x[i] ^ expectedTag[i])
         }
         guard diff == 0 else { return nil }
         return Data(plaintext)
+    }
+
+    // MARK: - Unified Post-Auth Payload Encryption / Decryption
+    public static func encryptPostAuth(
+        _ plaintext: Data,
+        keys: MiWearSessionKeys,
+        mode: MiWearPostAuthCipherMode,
+        counter: UInt32,
+        frameSequence: UInt8
+    ) -> Data {
+        switch mode {
+        case .velaV5CTR:
+            return aes128CTR(data: plaintext, key: keys.encKey, iv: keys.encKey)
+        case .miWearCTRNonceBE:
+            let iv = buildCTRNonceIV(prefix4: keys.encNonce, counter: counter, bigEndian: true)
+            return aes128CTR(data: plaintext, key: keys.encKey, iv: iv)
+        case .miWearCTRNonceLE:
+            let iv = buildCTRNonceIV(prefix4: keys.encNonce, counter: counter, bigEndian: false)
+            return aes128CTR(data: plaintext, key: keys.encKey, iv: iv)
+        case .miWearCTRZeroIV:
+            return aes128CTR(data: plaintext, key: keys.encKey, iv: Data(repeating: 0, count: 16))
+        case .ccmSequenceLE:
+            return aes128CCMEncrypt(plaintext: plaintext, key: keys.encKey, noncePrefix4: keys.encNonce, counter: UInt32(frameSequence), tagLength: 4, bigEndianCounter: false)
+        case .ccmCounter0:
+            return aes128CCMEncrypt(plaintext: plaintext, key: keys.encKey, noncePrefix4: keys.encNonce, counter: counter, tagLength: 4, bigEndianCounter: false)
+        case .ccmCounter1:
+            return aes128CCMEncrypt(plaintext: plaintext, key: keys.encKey, noncePrefix4: keys.encNonce, counter: counter &+ 1, tagLength: 4, bigEndianCounter: false)
+        case .ccmCounter0BE:
+            return aes128CCMEncrypt(plaintext: plaintext, key: keys.encKey, noncePrefix4: keys.encNonce, counter: counter, tagLength: 4, bigEndianCounter: true)
+        case .ccmTag8LE:
+            return aes128CCMEncrypt(plaintext: plaintext, key: keys.encKey, noncePrefix4: keys.encNonce, counter: counter, tagLength: 8, bigEndianCounter: false)
+        case .plain:
+            return plaintext
+        }
+    }
+
+    public static func decryptPostAuth(
+        _ ciphertext: Data,
+        keys: MiWearSessionKeys,
+        mode: MiWearPostAuthCipherMode,
+        counter: UInt32,
+        frameSequence: UInt8
+    ) -> Data? {
+        switch mode {
+        case .velaV5CTR:
+            return aes128CTR(data: ciphertext, key: keys.decKey, iv: keys.decKey)
+        case .miWearCTRNonceBE:
+            let iv = buildCTRNonceIV(prefix4: keys.decNonce, counter: counter, bigEndian: true)
+            return aes128CTR(data: ciphertext, key: keys.decKey, iv: iv)
+        case .miWearCTRNonceLE:
+            let iv = buildCTRNonceIV(prefix4: keys.decNonce, counter: counter, bigEndian: false)
+            return aes128CTR(data: ciphertext, key: keys.decKey, iv: iv)
+        case .miWearCTRZeroIV:
+            return aes128CTR(data: ciphertext, key: keys.decKey, iv: Data(repeating: 0, count: 16))
+        case .ccmSequenceLE:
+            return aes128CCMDecrypt(ciphertextWithTag: ciphertext, key: keys.decKey, noncePrefix4: keys.decNonce, counter: UInt32(frameSequence), tagLength: 4, bigEndianCounter: false)
+        case .ccmCounter0:
+            return aes128CCMDecrypt(ciphertextWithTag: ciphertext, key: keys.decKey, noncePrefix4: keys.decNonce, counter: counter, tagLength: 4, bigEndianCounter: false)
+        case .ccmCounter1:
+            return aes128CCMDecrypt(ciphertextWithTag: ciphertext, key: keys.decKey, noncePrefix4: keys.decNonce, counter: counter &+ 1, tagLength: 4, bigEndianCounter: false)
+        case .ccmCounter0BE:
+            return aes128CCMDecrypt(ciphertextWithTag: ciphertext, key: keys.decKey, noncePrefix4: keys.decNonce, counter: counter, tagLength: 4, bigEndianCounter: true)
+        case .ccmTag8LE:
+            return aes128CCMDecrypt(ciphertextWithTag: ciphertext, key: keys.decKey, noncePrefix4: keys.decNonce, counter: counter, tagLength: 8, bigEndianCounter: false)
+        case .plain:
+            return ciphertext
+        }
     }
 
     // MARK: - Hex Helpers

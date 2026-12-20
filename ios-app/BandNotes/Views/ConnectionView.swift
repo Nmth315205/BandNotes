@@ -41,7 +41,7 @@ public struct ConnectionView: View {
                 syncSection
                 logsSection
             }
-            .navigationTitle("Mi Band 11")
+            .navigationTitle("Thiết bị Xiaomi")
             .alert("Thông báo", isPresented: Binding(
                 get: { alertMessage != nil },
                 set: { if !$0 { alertMessage = nil } }
@@ -85,6 +85,14 @@ public struct ConnectionView: View {
                         .foregroundColor(.blue)
                 }
             }
+            if ble.watchHMACVerified == false {
+                Label(
+                    "Watch HMAC không khớp AuthKey! Có thể bạn đang chọn nhầm AuthKey cũ hoặc của thiết bị khác — hãy trích xuất lại từ Mi Fitness.",
+                    systemImage: "exclamationmark.shield.fill"
+                )
+                .font(.caption)
+                .foregroundColor(.red)
+            }
             if ble.sessionHijackDetected {
                 Label(
                     "Mi Fitness đang chạy nền chiếm phiên BLE! Hãy vuốt tắt hẳn Mi Fitness rồi bấm Kết nối lại.",
@@ -94,7 +102,11 @@ public struct ConnectionView: View {
                 .foregroundColor(.red)
             }
             if let mode = ble.activeCipherMode {
-                LabeledContent("Mã hóa phiên", value: mode.rawValue)
+                if let rxMode = ble.rxCipherMode, rxMode != mode {
+                    LabeledContent("Mã hóa phiên", value: "TX: \(mode.rawValue) / RX: \(rxMode.rawValue)")
+                } else {
+                    LabeledContent("Mã hóa phiên", value: mode.rawValue)
+                }
             }
             if let supports = ble.supportsThirdPartyApp {
                 Label(
@@ -105,7 +117,7 @@ public struct ConnectionView: View {
                 .foregroundColor(supports ? .green : .orange)
             }
             if let ref = ble.targetAppRef {
-                LabeledContent("BandNotes trên Band", value: "Đã cài (\(ref.packageName))")
+                LabeledContent("BandNotes trên đồng hồ", value: "Đã cài (\(ref.packageName))")
             }
         }
     }
@@ -194,7 +206,7 @@ public struct ConnectionView: View {
             Button {
                 ble.startDiscovery()
             } label: {
-                Label("Tìm Mi Band gần đây / đang kết nối", systemImage: "antenna.radiowaves.left.and.right")
+                Label("Tìm Xiaomi Band / Watch gần đây", systemImage: "antenna.radiowaves.left.and.right")
             }
 
             if !repo.bandProfile.peripheralID.isEmpty && !ble.connectionState.isReady {
@@ -263,7 +275,7 @@ public struct ConnectionView: View {
                 }
             }
         } header: {
-            Text("QuickApp trên Mi Band (.rpk)")
+            Text("QuickApp trên thiết bị (.rpk)")
         } footer: {
             Text("File .rpk được biên dịch & ký bằng aiot-toolkit (có META-INF/CERT). Trước khi cài, nhớ vuốt tắt hẳn Mi Fitness để tránh bị cướp phiên BLE.")
         }

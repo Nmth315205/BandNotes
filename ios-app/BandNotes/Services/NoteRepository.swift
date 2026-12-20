@@ -133,7 +133,7 @@ public final class NoteRepository: ObservableObject {
                 rawContent: """
                 # Chào mừng tới BandNotes
 
-                Bạn có thể soạn **Markdown** hoặc dán **văn bản thuần** ngay trên iPhone, sau đó đẩy lên Xiaomi Smart Band 11.
+                Bạn có thể soạn **Markdown** hoặc dán **văn bản thuần** ngay trên iPhone, sau đó đẩy lên Xiaomi Smart Band / Watch chạy Vela OS.
 
                 - Bật **Làm sạch Markdown** để tự gỡ ký tự thừa trước khi gửi lên Band.
                 - Gắn **Thẻ (Tag)** và **Ghim ★** để lọc nhanh trên cổ tay.

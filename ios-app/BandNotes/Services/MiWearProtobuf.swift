@@ -430,6 +430,13 @@ public enum MiWearProtobuf {
            let status = resFields.first(where: { $0.number == 1 })?.varint {
             return UInt32(truncatingIfNeeded: status)
         }
+        if let altBytes = packet.firstBytes(field: 7),
+           let altFields = ProtoReader.parse(altBytes),
+           let resBytes = altFields.first(where: { $0.number == 4 })?.bytes,
+           let resFields = ProtoReader.parse(resBytes),
+           let status = resFields.first(where: { $0.number == 1 })?.varint {
+            return UInt32(truncatingIfNeeded: status)
+        }
         return packet.status
     }
 

@@ -51,6 +51,90 @@ final class MiWearProtocolTests: XCTestCase {
         XCTAssertNil(MiWearCrypto.aes128CCMDecrypt(ciphertextWithTag: tampered, key: key, noncePrefix4: prefix, counter: 0))
     }
 
+    func testAllPostAuthCipherModesRoundTripAndCCMTamperDetection() throws {
+        let authKey = Data(0..<16)
+        let phoneNonce = Data(16..<32)
+        let watchNonce = Data(32..<48)
+        let txKeys = MiWearCrypto.deriveSessionKeys(authKey: authKey, phoneNonce: phoneNonce, watchNonce: watchNonce)
+        // Watch-side perspective swaps enc/dec keys and nonces so decryptPostAuth reverses encryptPostAuth
+        let rxMirroredKeys = MiWearSessionKeys(
+            decKey: txKeys.encKey,
+            encKey: txKeys.decKey,
+            decNonce: txKeys.encNonce,
+            encNonce: txKeys.decNonce
+        )
+        let plaintext = MiWearProtobuf.buildGetDeviceInfo()
+
+        for mode in MiWearPostAuthCipherMode.allCases {
+            let ct = MiWearCrypto.encryptPostAuth(
+                plaintext,
+                keys: txKeys,
+                mode: mode,
+                counter: 3,
+                frameSequence: 7
+            )
+            let pt = try XCTUnwrap(
+                MiWearCrypto.decryptPostAuth(
+                    ct,
+                    keys: rxMirroredKeys,
+                    mode: mode,
+                    counter: 3,
+                    frameSequence: 7
+                ),
+                "Failed round-trip for mode \(mode.rawValue)"
+            )
+            XCTAssertEqual(pt, plaintext, "Plaintext mismatch for mode \(mode.rawValue)")
+
+            if mode.isCCM {
+                let expectedTagLen = (mode == .ccmTag8LE) ? 8 : 4
+                XCTAssertEqual(ct.count, plaintext.count + expectedTagLen)
+
+                var tampered = ct
+                tampered[tampered.count - 1] ^= 0x01
+                XCTAssertNil(
+                    MiWearCrypto.decryptPostAuth(
+                        tampered,
+                        keys: rxMirroredKeys,
+                        mode: mode,
+                        counter: 3,
+                        frameSequence: 7
+                    ),
+                    "Tamper check should fail for \(mode.rawValue)"
+                )
+
+                // Wrong sequence / counter must fail tag verification
+                XCTAssertNil(
+                    MiWearCrypto.decryptPostAuth(
+                        ct,
+                        keys: rxMirroredKeys,
+                        mode: mode,
+                        counter: 4,
+                        frameSequence: 8
+                    ),
+                    "Wrong counter/sequence should fail for \(mode.rawValue)"
+                )
+            } else {
+                XCTAssertEqual(ct.count, plaintext.count)
+            }
+        }
+    }
+
+    func testBuildCTRNonceIVAndCCMNonceByteLayout() {
+        let prefix = Data([0x11, 0x22, 0x33, 0x44])
+
+        let ivBE = MiWearCrypto.buildCTRNonceIV(prefix4: prefix, counter: 0x01020304, bigEndian: true)
+        XCTAssertEqual([UInt8](ivBE), [0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x02, 0x03, 0x04])
+
+        let ivLE = MiWearCrypto.buildCTRNonceIV(prefix4: prefix, counter: 0x01020304, bigEndian: false)
+        XCTAssertEqual([UInt8](ivLE), [0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0, 0x04, 0x03, 0x02, 0x01, 0, 0, 0, 0])
+
+        let ccmBE = MiWearCrypto.buildCCMNonce(prefix4: prefix, counter: 0x01020304, bigEndianCounter: true)
+        XCTAssertEqual(ccmBE, [0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0, 0x01, 0x02, 0x03, 0x04])
+
+        let ccmLE = MiWearCrypto.buildCCMNonce(prefix4: prefix, counter: 0x01020304, bigEndianCounter: false)
+        XCTAssertEqual(ccmLE, [0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0, 0x04, 0x03, 0x02, 0x01])
+    }
+
     func testFrameCodecSessionConfigVectorAndRecovery() throws {
         // Real Band 11 SessionConfig response vector from MIBAND_GUIDE.md
         let hex = "a5a5020016004d6a02010300030212020200008003020003000402007017"

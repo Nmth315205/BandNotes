@@ -68,6 +68,10 @@ public final class MiWearFrameCodec {
         txSequence = 0
     }
 
+    public var peekNextSequence: UInt8 {
+        txSequence
+    }
+
     public func nextSequence() -> UInt8 {
         let current = txSequence
         txSequence &+= 1

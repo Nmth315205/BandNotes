@@ -51,6 +51,8 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     @Published public var connectedPeripheralName: String = ""
     @Published public var deviceInfo: MiWearDeviceInfo?
     @Published public var activeCipherMode: MiWearPostAuthCipherMode?
+    @Published public var rxCipherMode: MiWearPostAuthCipherMode?
+    @Published public var watchHMACVerified: Bool?
     @Published public var supportsThirdPartyApp: Bool?
     @Published public var isProbing: Bool = false
     @Published public var sessionHijackDetected: Bool = false
@@ -245,6 +247,8 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         cancelAllInterconnectWaiters(error: CancellationError())
         sessionKeys = nil
         activeCipherMode = nil
+        rxCipherMode = nil
+        watchHMACVerified = nil
         supportsThirdPartyApp = nil
         isProbing = false
         sessionHijackDetected = false
@@ -351,10 +355,12 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         watchProofInput.append(watchNonce)
         watchProofInput.append(phoneNonce)
         let expectedWatchHMAC = MiWearCrypto.hmacSHA256(key: keys.decKey, message: watchProofInput)
-        if expectedWatchHMAC == watchHMAC {
+        let hmacMatches = (expectedWatchHMAC == watchHMAC)
+        self.watchHMACVerified = hmacMatches
+        if hmacMatches {
             log("Watch HMAC khớp 100% với AuthKey!")
         } else {
-            log("Cảnh báo: Watch HMAC không khớp với AuthKey (tiếp tục gửi Step 3 để xác minh)...")
+            log("CẢNH BÁO: Watch HMAC KHÔNG KHỚP với AuthKey (AuthKey có thể sai hoặc cũ) — tiếp tục gửi Step 3 để kiểm chứng...")
         }
 
         var phoneProofInput = Data()
@@ -387,7 +393,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - Post-Auth Cipher Probe & App List (non-fatal if Global blocks type=20)
+    // MARK: - Post-Auth Cipher Probe & App List (Band 9 / 10 / 11 & Vela Watches)
     public func probeBandCapabilities() async {
         guard !isProbing else { return }
         isProbing = true
@@ -396,19 +402,54 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         let getInfo = MiWearProtobuf.buildGetDeviceInfo()
         var foundDeviceInfo: MiWearDeviceInfo?
 
-        for mode in MiWearPostAuthCipherMode.allCases {
+        let probeOrder: [MiWearPostAuthCipherMode] = [
+            .velaV5CTR,
+            .miWearCTRNonceBE,
+            .ccmSequenceLE,
+            .ccmCounter0,
+            .ccmCounter1,
+            .miWearCTRNonceLE,
+            .ccmCounter0BE,
+            .ccmTag8LE,
+            .miWearCTRZeroIV,
+            .plain
+        ]
+
+        for mode in probeOrder {
             activeCipherMode = mode
+            rxCipherMode = nil
             ccmTxCounter = 0
             ccmRxCounter = 0
             log("PROBE GetDeviceInfo [\(mode.rawValue)]...")
             do {
                 try sendPostAuthProtobuf(getInfo, mode: mode, label: "GetDeviceInfo")
-                let resp = try await packetWaiter.wait(timeoutSeconds: 3.0, description: "GetDeviceInfo (\(mode.rawValue))") { pkt in
+                let resp = try await packetWaiter.wait(timeoutSeconds: 1.8, description: "GetDeviceInfo (\(mode.rawValue))") { pkt in
                     pkt.type == MiWearProtobuf.CommandType.system
                 }
                 foundDeviceInfo = MiWearProtobuf.parseDeviceInfo(resp)
-                activeCipherMode = mode
-                log("Kênh sau Auth THÔNG với [\(mode.rawValue)]! Model=\(foundDeviceInfo?.model ?? "?"), FW=\(foundDeviceInfo?.firmware ?? "?")")
+                var lockedTxMode = mode
+
+                // If Band accepted Plain(op=1) on TX and replied with an auto-detected encrypted RX mode,
+                // verify whether Band also accepts that encrypted mode on TX; otherwise keep hybrid mode.
+                if mode == .plain, let detectedRx = rxCipherMode, detectedRx.isEncrypted {
+                    log("RX đã khớp [\(detectedRx.rawValue)] qua Plain — thử xác nhận TX bằng [\(detectedRx.rawValue)]...")
+                    do {
+                        try sendPostAuthProtobuf(getInfo, mode: detectedRx, label: "GetDeviceInfo(confirm)")
+                        let confirmResp = try await packetWaiter.wait(timeoutSeconds: 1.8, description: "GetDeviceInfo (\(detectedRx.rawValue))") { pkt in
+                            pkt.type == MiWearProtobuf.CommandType.system
+                        }
+                        foundDeviceInfo = MiWearProtobuf.parseDeviceInfo(confirmResp)
+                        lockedTxMode = detectedRx
+                        log("Xác nhận thành công TX/RX đồng bộ với [\(detectedRx.rawValue)]!")
+                    } catch {
+                        lockedTxMode = .plain
+                        log("Giữ chế độ lai tương thích: TX=Plain(op=1), RX=\(detectedRx.rawValue).")
+                    }
+                }
+
+                activeCipherMode = lockedTxMode
+                let rxDesc = rxCipherMode.map { " / RX=\($0.rawValue)" } ?? ""
+                log("Kênh sau Auth THÔNG với [TX=\(lockedTxMode.rawValue)\(rxDesc)]! Model=\(foundDeviceInfo?.model ?? "?"), FW=\(foundDeviceInfo?.firmware ?? "?")")
                 break
             } catch {
                 log("GetDeviceInfo [\(mode.rawValue)] chưa phản hồi.")
@@ -417,8 +458,14 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
 
         guard let info = foundDeviceInfo else {
             activeCipherMode = nil
+            rxCipherMode = nil
             supportsThirdPartyApp = nil
-            log("Cảnh báo: Band chưa phản hồi GetDeviceInfo ở mọi chế độ mã hóa.")
+            if watchHMACVerified == false {
+                log("CẢNH BÁO: AuthKey không khớp với Watch HMAC ở Step 2 nên không thể giải mã gói từ thiết bị. Hãy kiểm tra hoặc trích xuất lại AuthKey mới nhất từ Mi Fitness!")
+            } else {
+                let hmacStr = watchHMACVerified.map { $0 ? "OK" : "MISMATCH" } ?? "nil"
+                log("Cảnh báo: Thiết bị chưa phản hồi GetDeviceInfo ở mọi chế độ mã hóa (watchHMAC=\(hmacStr)).")
+            }
             return
         }
         self.deviceInfo = info
@@ -453,7 +500,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     public func installRpk(data: Data) async throws -> RpkAppInfo {
         guard connectionState.isReady else { throw MiWearProtocolError.notConnected }
         guard !isProbing else {
-            throw MiWearProtocolError.installFailed("Đang dò kênh mã hóa & kiểm tra Band 11 — vui lòng đợi vài giây rồi bấm lại.")
+            throw MiWearProtocolError.installFailed("Đang dò kênh mã hóa & kiểm tra thiết bị — vui lòng đợi vài giây rồi bấm lại.")
         }
         guard activeCipherMode != nil else {
             throw MiWearProtocolError.installFailed("Kênh mã hóa sau Auth chưa thông (GetDeviceInfo chưa phản hồi). Hãy kết nối lại.")
@@ -531,12 +578,12 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             let frame = txCodec.encodeDataFrame(channel: .mass, opcode: .plain, payload: frag)
             writeRawFrame(frame, label: "Mass(\(idx + 1)/\(fragments.count))", logVerbose: idx == 0 || idx + 1 == fragments.count)
             installProgress = Double(idx + 1) / Double(max(1, fragments.count))
-            installStatusText = "Đang cài BandNotes lên Band 11 (\(Int(installProgress * 100))%)..."
+            installStatusText = "Đang cài BandNotes lên thiết bị (\(Int(installProgress * 100))%)..."
             try await Task.sleep(nanoseconds: 70_000_000)
         }
 
-        log("Truyền xong \(fragments.count) mảnh, chờ Band giải nén & xác nhận (tối đa 15s)...")
-        installStatusText = "Đang chờ Band 11 giải nén & xác nhận..."
+        log("Truyền xong \(fragments.count) mảnh, chờ thiết bị giải nén & xác nhận (tối đa 15s)...")
+        installStatusText = "Đang chờ thiết bị giải nén & xác nhận..."
         if lastRPKInstallResult == nil {
             if let resPkt = try? await packetWaiter.wait(timeoutSeconds: 15.0, description: "InstallResult (20/2)", matching: { pkt in
                 pkt.type == MiWearProtobuf.CommandType.thirdPartyApp && pkt.subtype == 2
@@ -687,33 +734,18 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             return
         }
 
-        let payload: Data
-        let opcode: MiWearOpcode
-        switch mode {
-        case .velaV5CTR:
-            payload = MiWearCrypto.aes128CTR(data: protobuf, key: keys.encKey, iv: keys.encKey)
-            opcode = .encrypted
-        case .ccmCounter0:
-            payload = MiWearCrypto.aes128CCMEncrypt(
-                plaintext: protobuf,
-                key: keys.encKey,
-                noncePrefix4: keys.encNonce,
-                counter: ccmTxCounter
-            )
-            opcode = .encrypted
-        case .ccmCounter1:
-            payload = MiWearCrypto.aes128CCMEncrypt(
-                plaintext: protobuf,
-                key: keys.encKey,
-                noncePrefix4: keys.encNonce,
-                counter: ccmTxCounter &+ 1
-            )
-            opcode = .encrypted
-        case .plain:
-            payload = protobuf
-            opcode = .plain
+        let frameSeq = txCodec.peekNextSequence
+        let payload = MiWearCrypto.encryptPostAuth(
+            protobuf,
+            keys: keys,
+            mode: mode,
+            counter: ccmTxCounter,
+            frameSequence: frameSeq
+        )
+        let opcode: MiWearOpcode = mode.isEncrypted ? .encrypted : .plain
+        if mode.isEncrypted {
+            ccmTxCounter &+= 1
         }
-        ccmTxCounter &+= 1
 
         let frame = txCodec.encodeDataFrame(channel: .protobuf, opcode: opcode, payload: payload)
         writeRawFrame(frame, label: label, logVerbose: logVerbose)
@@ -745,10 +777,15 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             writeRawFrame(MiWearFrameCodec.encodeAck(sequence: frame.sequence), label: "ACK(\(frame.sequence))", logVerbose: false)
             guard frame.l2Channel == .protobuf else { return }
             let rawPayload = frame.l2Payload
-            guard let parsed = decodeInboundProtobuf(opcode: frame.l2Opcode ?? .plain, payload: rawPayload) else {
+            guard let parsed = decodeInboundProtobuf(
+                opcode: frame.l2Opcode ?? .plain,
+                payload: rawPayload,
+                frameSequence: frame.sequence
+            ) else {
                 consecutiveDecryptFailures += 1
-                log("Cảnh báo: không giải mã được gói RX op=\(frame.l2Opcode?.rawValue ?? 0) (\(rawPayload.count)B)")
-                if consecutiveDecryptFailures >= 2 && !sessionHijackDetected {
+                let hmacStr = watchHMACVerified.map { $0 ? "OK" : "MISMATCH" } ?? "nil"
+                log("Cảnh báo: không giải mã được gói RX op=\(frame.l2Opcode?.rawValue ?? 0) (seq=\(frame.sequence), \(rawPayload.count)B, watchHMAC=\(hmacStr))")
+                if !isProbing && consecutiveDecryptFailures >= 2 && !sessionHijackDetected {
                     sessionHijackDetected = true
                     log("CẢNH BÁO: Mi Fitness chạy nền đang cướp phiên BLE (session key khác). Hãy vuốt tắt hẳn Mi Fitness rồi kết nối lại!")
                 }
@@ -759,52 +796,177 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         }
     }
 
-    private func decodeInboundProtobuf(opcode: MiWearOpcode, payload: Data) -> MiWearParsedPacket? {
+    private func isStrictValidWearPacket(_ pkt: MiWearParsedPacket) -> Bool {
+        guard pkt.type >= 1 && pkt.type <= 40, pkt.subtype <= 64 else { return false }
+        guard pkt.fields.contains(where: { $0.number == 1 && $0.varint != nil }),
+              pkt.fields.contains(where: { $0.number == 2 && $0.varint != nil }) else {
+            return false
+        }
+        guard pkt.fields.allSatisfy({ $0.number > 0 && $0.number <= 120 }) else {
+            return false
+        }
+        if pkt.type == MiWearProtobuf.CommandType.system && pkt.subtype == 2 && pkt.rawData.count >= 12 {
+            guard let body = pkt.firstBytes(field: 4) ?? pkt.firstBytes(field: 3), !body.isEmpty else {
+                return false
+            }
+            if ProtoReader.parse(body) != nil {
+                return true
+            }
+            let printableCount = body.filter { $0 >= 0x20 && $0 <= 0x7E }.count
+            return printableCount >= 4
+        }
+        return true
+    }
+
+    private func decodeInboundProtobuf(
+        opcode: MiWearOpcode,
+        payload: Data,
+        frameSequence: UInt8
+    ) -> MiWearParsedPacket? {
         if opcode == .plain {
             return MiWearProtobuf.parsePacket(payload)
         }
         guard let keys = sessionKeys else { return nil }
 
-        let encryptedModes: [MiWearPostAuthCipherMode] = [.velaV5CTR, .ccmCounter0, .ccmCounter1]
-        var candidates: [MiWearPostAuthCipherMode] = []
-        if let active = activeCipherMode, active != .plain {
-            candidates.append(active)
-        }
-        for m in encryptedModes where !candidates.contains(m) {
-            candidates.append(m)
+        func dedupCounters(_ raw: [UInt32]) -> [UInt32] {
+            var seen = Set<UInt32>()
+            var result: [UInt32] = []
+            for v in raw where seen.insert(v).inserted {
+                result.append(v)
+            }
+            return result
         }
 
-        for mode in candidates {
-            let decrypted: Data?
+        func tryMode(_ mode: MiWearPostAuthCipherMode, strictCTR: Bool) -> (MiWearParsedPacket, UInt32)? {
+            guard mode.isEncrypted else { return nil }
             switch mode {
-            case .velaV5CTR:
-                decrypted = MiWearCrypto.aes128CTR(data: payload, key: keys.decKey, iv: keys.decKey)
-            case .ccmCounter0:
-                decrypted = MiWearCrypto.aes128CCMDecrypt(
-                    ciphertextWithTag: payload,
-                    key: keys.decKey,
-                    noncePrefix4: keys.decNonce,
-                    counter: ccmRxCounter
-                )
-            case .ccmCounter1:
-                decrypted = MiWearCrypto.aes128CCMDecrypt(
-                    ciphertextWithTag: payload,
-                    key: keys.decKey,
-                    noncePrefix4: keys.decNonce,
-                    counter: ccmRxCounter &+ 1
-                )
+            case .ccmSequenceLE:
+                let seqCtr = UInt32(frameSequence)
+                if let pt = MiWearCrypto.decryptPostAuth(payload, keys: keys, mode: mode, counter: seqCtr, frameSequence: frameSequence),
+                   let pkt = MiWearProtobuf.parsePacket(pt) {
+                    return (pkt, seqCtr)
+                }
+                return nil
+
+            case .ccmCounter0, .ccmCounter1, .ccmCounter0BE, .ccmTag8LE:
+                let counters = dedupCounters([ccmRxCounter, ccmRxCounter &+ 1, UInt32(frameSequence), 0, 1, 2, 3, 4, 5])
+                for ctr in counters {
+                    if let pt = MiWearCrypto.decryptPostAuth(payload, keys: keys, mode: mode, counter: ctr, frameSequence: frameSequence),
+                       let pkt = MiWearProtobuf.parsePacket(pt) {
+                        return (pkt, ctr)
+                    }
+                }
+                return nil
+
+            case .velaV5CTR, .miWearCTRZeroIV:
+                if let pt = MiWearCrypto.decryptPostAuth(payload, keys: keys, mode: mode, counter: 0, frameSequence: frameSequence),
+                   let pkt = MiWearProtobuf.parsePacket(pt),
+                   (!strictCTR || isStrictValidWearPacket(pkt)) {
+                    return (pkt, 0)
+                }
+                return nil
+
+            case .miWearCTRNonceBE, .miWearCTRNonceLE:
+                let counters = dedupCounters([ccmRxCounter, 0, 1, UInt32(frameSequence)])
+                for ctr in counters {
+                    if let pt = MiWearCrypto.decryptPostAuth(payload, keys: keys, mode: mode, counter: ctr, frameSequence: frameSequence),
+                       let pkt = MiWearProtobuf.parsePacket(pt),
+                       isStrictValidWearPacket(pkt) {
+                        return (pkt, ctr)
+                    }
+                }
+                return nil
+
             case .plain:
-                decrypted = nil
+                return nil
+            }
+        }
+
+        func commitMatch(mode: MiWearPostAuthCipherMode, matchedCtr: UInt32, packet: MiWearParsedPacket) -> MiWearParsedPacket {
+            let effectiveMode: MiWearPostAuthCipherMode
+            if rxCipherMode == nil && mode == .ccmCounter0 && ccmRxCounter == 0 && matchedCtr == 1 {
+                effectiveMode = .ccmCounter1
+            } else {
+                effectiveMode = mode
             }
 
-            if let pt = decrypted, let pkt = MiWearProtobuf.parsePacket(pt) {
+            if rxCipherMode != effectiveMode {
+                rxCipherMode = effectiveMode
+                log("RX tự khớp chế độ giải mã: [\(effectiveMode.rawValue)] (ctr=\(matchedCtr), seq=\(frameSequence))")
+            }
+
+            switch effectiveMode {
+            case .ccmSequenceLE:
                 ccmRxCounter &+= 1
-                if activeCipherMode == nil {
-                    activeCipherMode = mode
-                }
+            case .ccmCounter1:
+                ccmRxCounter = matchedCtr
+            case .ccmCounter0, .ccmCounter0BE, .ccmTag8LE, .miWearCTRNonceBE, .miWearCTRNonceLE:
+                ccmRxCounter = matchedCtr &+ 1
+            case .velaV5CTR, .miWearCTRZeroIV, .plain:
+                ccmRxCounter &+= 1
+            }
+
+            if activeCipherMode == nil {
+                activeCipherMode = effectiveMode
+            }
+            return packet
+        }
+
+        // 1. Try already-locked RX mode (or locked TX mode outside probe) first for fast Band 11 path
+        if let locked = rxCipherMode, locked.isEncrypted {
+            if let (pkt, ctr) = tryMode(locked, strictCTR: false) {
+                return commitMatch(mode: locked, matchedCtr: ctr, packet: pkt)
+            }
+        } else if !isProbing, let active = activeCipherMode, active.isEncrypted {
+            if let (pkt, ctr) = tryMode(active, strictCTR: false) {
+                return commitMatch(mode: active, matchedCtr: ctr, packet: pkt)
+            }
+        }
+
+        // 2. Try all authenticated CCM modes first (MAC tag guarantees zero false positives)
+        let ccmModes: [MiWearPostAuthCipherMode] = [.ccmSequenceLE, .ccmCounter0, .ccmCounter0BE, .ccmTag8LE]
+        for mode in ccmModes {
+            if let (pkt, ctr) = tryMode(mode, strictCTR: false) {
+                return commitMatch(mode: mode, matchedCtr: ctr, packet: pkt)
+            }
+        }
+
+        // 2b. Check prepended 4-byte LE counter CCM (used by some MiWear firmware builds)
+        if payload.count > 8 {
+            let pBytes = [UInt8](payload)
+            let prependedLE = UInt32(pBytes[0])
+                | (UInt32(pBytes[1]) << 8)
+                | (UInt32(pBytes[2]) << 16)
+                | (UInt32(pBytes[3]) << 24)
+            let body = Data(payload.dropFirst(4))
+            if let pt = MiWearCrypto.aes128CCMDecrypt(
+                ciphertextWithTag: body,
+                key: keys.decKey,
+                noncePrefix4: keys.decNonce,
+                counter: prependedLE,
+                tagLength: 4,
+                bigEndianCounter: false
+            ), let pkt = MiWearProtobuf.parsePacket(pt) {
+                log("RX khớp MiWear-CCM(prepended-ctr=\(prependedLE))!")
+                ccmRxCounter = prependedLE &+ 1
                 return pkt
             }
         }
+
+        // 3. Try all CTR modes with strict WearPacket validation
+        var ctrCandidates: [MiWearPostAuthCipherMode] = []
+        if let active = activeCipherMode, active.isEncrypted && !active.isCCM {
+            ctrCandidates.append(active)
+        }
+        for m in [MiWearPostAuthCipherMode.velaV5CTR, .miWearCTRNonceBE, .miWearCTRNonceLE, .miWearCTRZeroIV] where !ctrCandidates.contains(m) {
+            ctrCandidates.append(m)
+        }
+        for mode in ctrCandidates {
+            if let (pkt, ctr) = tryMode(mode, strictCTR: true) {
+                return commitMatch(mode: mode, matchedCtr: ctr, packet: pkt)
+            }
+        }
+
         return nil
     }
 
