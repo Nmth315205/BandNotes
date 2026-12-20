@@ -104,6 +104,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
+          target_commitish: ${{ github.sha }}
           name: BandNotes Latest Build
           prerelease: true
           make_latest: false
@@ -111,7 +112,7 @@ jobs:
             Bản build tự động mới nhất từ nhánh `main` (commit `${{ github.sha }}`).
 
             - **`BandNotes-unsigned.ipa`**: Cài lên iPhone bằng SideStore / AltStore / Sideloadly / ESign / TrollStore (đã nhúng sẵn `BandNotes.rpk`).
-            - **`BandNotes.rpk`**: File QuickApp rời cho Xiaomi Smart Band 11 (dùng khi muốn cài ngoài qua AstroBox).
+            - **`BandNotes.rpk`**: File QuickApp rời cho các dòng Xiaomi Band / Watch chạy Vela OS (dùng khi muốn cài ngoài qua AstroBox).
           files: |
             ios-app/build/BandNotes-unsigned.ipa
             ios-app/BandNotes/Resources/BandNotes.rpk
