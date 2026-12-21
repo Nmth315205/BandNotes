@@ -1,0 +1,138 @@
+package com.bandnotes.app
+
+import com.bandnotes.app.protocol.MiWearCrypto
+import com.bandnotes.app.protocol.MiWearFrameCodec
+import com.bandnotes.app.protocol.MiWearFrameType
+import com.bandnotes.app.protocol.MiWearInstallSupport
+import com.bandnotes.app.protocol.MiWearPostAuthCipherMode
+import com.bandnotes.app.protocol.MiWearProtobuf
+import com.bandnotes.app.protocol.MiWearSessionKeys
+import com.bandnotes.app.protocol.ProtoReader
+import com.bandnotes.app.service.AuthKeyFileParser
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Base64
+
+class MiWearProtocolTest {
+    @Test
+    fun testCRC16ARCTestVector() {
+        assertEquals(0xBB3D, MiWearCrypto.crc16ARC("123456789".toByteArray()))
+    }
+
+    @Test
+    fun testCRC32IEEETestVector() {
+        assertEquals(0xCBF43926L, MiWearCrypto.crc32IEEE("123456789".toByteArray()))
+    }
+
+    @Test
+    fun testHKDFSessionKeyDerivation() {
+        val keys = MiWearCrypto.deriveSessionKeys(
+            authKey = ByteArray(16) { 0x11 },
+            phoneNonce = ByteArray(16) { 0x22 },
+            watchNonce = ByteArray(16) { 0x33 }
+        )
+        assertEquals(16, keys.decKey.size)
+        assertEquals(16, keys.encKey.size)
+        assertEquals(4, keys.decNonce.size)
+        assertEquals(4, keys.encNonce.size)
+        assertTrue(!keys.decKey.contentEquals(keys.encKey))
+    }
+
+    @Test
+    fun testAllPostAuthCipherModesRoundTripAndCCMTamperDetection() {
+        val txKeys = MiWearCrypto.deriveSessionKeys(
+            authKey = ByteArray(16) { it.toByte() },
+            phoneNonce = ByteArray(16) { (16 + it).toByte() },
+            watchNonce = ByteArray(16) { (32 + it).toByte() }
+        )
+        val rxMirrored = MiWearSessionKeys(
+            decKey = txKeys.encKey,
+            encKey = txKeys.decKey,
+            decNonce = txKeys.encNonce,
+            encNonce = txKeys.decNonce
+        )
+        val plaintext = MiWearProtobuf.buildGetDeviceInfo()
+
+        for (mode in MiWearPostAuthCipherMode.entries) {
+            val ct = MiWearCrypto.encryptPostAuth(plaintext, txKeys, mode, counter = 3L, frameSequence = 7)
+            val pt = MiWearCrypto.decryptPostAuth(ct, rxMirrored, mode, counter = 3L, frameSequence = 7)
+            assertNotNull("Decrypt failed for ${mode.label}", pt)
+            assertArrayEquals("Mismatch for ${mode.label}", plaintext, pt)
+
+            if (mode.isCCM) {
+                val expectedTagLen = if (mode == MiWearPostAuthCipherMode.CCM_TAG8_LE) 8 else 4
+                assertEquals(plaintext.size + expectedTagLen, ct.size)
+
+                val tampered = ct.copyOf()
+                tampered[tampered.lastIndex] = (tampered.last().toInt() xor 0x01).toByte()
+                assertNull("Tamper should fail for ${mode.label}", MiWearCrypto.decryptPostAuth(tampered, rxMirrored, mode, counter = 3L, frameSequence = 7))
+                assertNull("Wrong ctr/seq should fail for ${mode.label}", MiWearCrypto.decryptPostAuth(ct, rxMirrored, mode, counter = 4L, frameSequence = 8))
+            } else {
+                assertEquals(plaintext.size, ct.size)
+            }
+        }
+    }
+
+    @Test
+    fun testFrameCodecSessionConfigVectorAndRecovery() {
+        val hex = "a5a5020016004d6a02010300030212020200008003020003000402007017"
+        val frameData = MiWearCrypto.bytesFromHex(hex)!!
+        val codec = MiWearFrameCodec()
+        val stream = byteArrayOf(0x00, 0xFF.toByte(), 0xA5.toByte(), 0x99.toByte()) + frameData
+
+        val parsed = MiWearFrameCodec.fragmentForMTU(stream, 20).flatMap { codec.appendReceivedBytes(it) }
+        assertEquals(1, parsed.size)
+        assertEquals(MiWearFrameType.SESSION_CONFIG, parsed[0].type)
+        assertEquals(0, parsed[0].sequence)
+        assertEquals(22, parsed[0].body.size)
+    }
+
+    @Test
+    fun testAuthDeviceInfoUsesIOSDeviceTypeAndFloatWireType() {
+        val data = MiWearProtobuf.buildAuthDeviceInfo(phoneModel = "iPhone", apiLevel = 18.0f, region = "CN")
+        val fields = ProtoReader.parse(data)!!
+        assertEquals(1L, fields.first { it.number == 1 }.varint)
+        val apiField = fields.first { it.number == 2 }
+        assertEquals(5, apiField.wireType)
+        assertEquals(18.0f, java.lang.Float.intBitsToFloat(apiField.fixed32!!), 0.001f)
+    }
+
+    @Test
+    fun testMassBlockAndOneBasedFragmentation() {
+        val sampleRpk = ByteArray(2000) { 0x5A }
+        val block = MiWearInstallSupport.buildMassDataBlock(sampleRpk)
+        assertEquals(0x00, block[0].toInt() and 0xFF)
+        assertEquals(0x40, block[1].toInt() and 0xFF)
+        assertEquals(2 + 16 + 4 + sampleRpk.size + 4, block.size)
+
+        val frags = MiWearInstallSupport.fragmentMassBlock(block, 880)
+        assertEquals(3, frags.size)
+        frags.forEachIndexed { idx, f ->
+            val total = (f[0].toInt() and 0xFF) or ((f[1].toInt() and 0xFF) shl 8)
+            val oneBased = (f[2].toInt() and 0xFF) or ((f[3].toInt() and 0xFF) shl 8)
+            assertEquals(3, total)
+            assertEquals(idx + 1, oneBased)
+        }
+    }
+
+    @Test
+    fun testAuthKeyFileParserExtractsHexAndBase64Keys() {
+        val rawKey = ByteArray(16) { it.toByte() }
+        val b64 = Base64.getEncoder().encodeToString(rawKey)
+        assertArrayEquals(rawKey, MiWearCrypto.parseAuthKeyData(b64))
+
+        val logSample = """
+            {"deviceName":"Xiaomi Smart Band 10","mac":"AA:BB:CC:DD:EE:FF","encryptKey":"$b64","region":"GL"}
+            [INFO] model=miwear.watch.m2616 connect_key=abcdef0123456789abcdef0123456789
+        """.trimIndent()
+        val found = AuthKeyFileParser.parseBytes(logSample.toByteArray(), "registerList_sg.json")
+        assertEquals(2, found.size)
+        val hexes = found.map { it.authKeyHex }.toSet()
+        assertTrue("000102030405060708090a0b0c0d0e0f" in hexes)
+        assertTrue("abcdef0123456789abcdef0123456789" in hexes)
+    }
+}
