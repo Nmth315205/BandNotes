@@ -80,4 +80,67 @@ final class TextProcessorAndSyncTests: XCTestCase {
         XCTAssertEqual(plan.toUpdateMeta.map(\.id), ["n2"])
         XCTAssertEqual(plan.toDeleteIDs, ["n4", "n_deleted"])
     }
+
+    func testMarkdownBlocksParseHeadingsListsChecklistsTablesAndFormulas() throws {
+        let md = """
+        # Ôn tập Di truyền học
+        ## Câu 1. Phép lai hai tính trạng
+
+        **Đáp án:**
+        **Cơ sở di truyền:** Xét phép lai $P: ♂ AaBb \\times ♀ aabb$ tạo $F_1$.
+
+        - **Quy ước gene:** A: hạt dài, a: hạt tròn.
+          + Tỉ lệ kiểu gene: $\\frac{1}{8} AaBB : \\frac{2}{8} AaBb$
+        - [x] Ôn xong chương 1
+        - [ ] Làm bài tập bảng Punnett
+
+        > **Mẹo nhớ:** $T = \\frac{2\\pi}{\\omega}$
+
+        ```
+        GP: 1/4 AB : 1/4 Ab : 1/4 aB : 1/4 ab
+        ```
+
+        | Giao tử ♀\\♂ | 1/4 AB | 1/4 Ab |
+        | --- | --- | --- |
+        | 1/2 aB | 1/8 AaBB | 1/8 AaBb |
+        | 1/2 ab | 1/8 AaBb | 1/8 Aabb |
+
+        ---
+        """
+
+        let note = NoteItem(id: "n_bio", title: "Sinh 12", rawContent: md, renderMode: .markdown)
+        let prepared = TextProcessor.prepareForBand(note: note)
+
+        XCTAssertEqual(prepared.renderMode, .markdown)
+        XCTAssertTrue(prepared.blocks.contains(where: { $0.kind == .h1 && $0.text == "Ôn tập Di truyền học" }))
+        XCTAssertTrue(prepared.blocks.contains(where: { $0.kind == .h2 && $0.text == "Câu 1. Phép lai hai tính trạng" }))
+        XCTAssertTrue(prepared.blocks.contains(where: { $0.kind == .bold && $0.text == "Đáp án:" }))
+        XCTAssertTrue(prepared.blocks.contains(where: {
+            $0.kind == .p && $0.label == "Cơ sở di truyền:" && $0.text.contains("(Đực)") && $0.text.contains("×") && $0.text.contains("F1")
+        }))
+        XCTAssertTrue(prepared.blocks.contains(where: {
+            $0.kind == .li && $0.indent == 1 && $0.text.contains("1/8 AaBB : 2/8 AaBb")
+        }))
+        XCTAssertTrue(prepared.blocks.contains(where: { $0.kind == .todo && $0.checked && $0.text == "Ôn xong chương 1" }))
+        XCTAssertTrue(prepared.blocks.contains(where: { $0.kind == .todo && !$0.checked && $0.text == "Làm bài tập bảng Punnett" }))
+        XCTAssertTrue(prepared.blocks.contains(where: { $0.kind == .quote && $0.label == "Mẹo nhớ:" && $0.text.contains("2π/ω") }))
+        XCTAssertTrue(prepared.blocks.contains(where: { $0.kind == .code && $0.text.contains("1/4 AB") }))
+        XCTAssertTrue(prepared.blocks.contains(where: { $0.kind == .hr }))
+
+        let table = try XCTUnwrap(prepared.blocks.first(where: { $0.kind == .table }))
+        XCTAssertEqual(table.headers, ["Giao tử Cái/Đực", "1/4 AB", "1/4 Ab"])
+        XCTAssertEqual(table.rows.count, 2)
+        XCTAssertEqual(table.colWidths.count, 3)
+
+        let obj = try XCTUnwrap(try JSONSerialization.jsonObject(with: prepared.bodyJsonData) as? [String: Any])
+        XCTAssertEqual(obj["v"] as? Int, 2)
+        XCTAssertNotNil(obj["b"] as? [[String: Any]])
+    }
+
+    func testBandSyncVersionGateForBlockMarkdown() {
+        XCTAssertFalse(BandSyncEngine.supportsBlockMarkdown(version: "1.0.1"))
+        XCTAssertFalse(BandSyncEngine.supportsBlockMarkdown(version: "1.0.3"))
+        XCTAssertTrue(BandSyncEngine.supportsBlockMarkdown(version: "1.1.0"))
+        XCTAssertTrue(BandSyncEngine.supportsBlockMarkdown(version: "2.0.0"))
+    }
 }

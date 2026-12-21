@@ -100,14 +100,17 @@ public struct NoteEditorView: View {
                 Toggle(isOn: $draft.syncToBand) {
                     Label("Đồng bộ lên Band", systemImage: "applewatch.radiowaves.left.and.right")
                 }
-                Toggle(isOn: $draft.stripMarkdown) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Làm sạch ký tự Markdown")
-                        Text("Gỡ #, **, link... thành văn bản thuần dễ đọc (vẫn giữ bản gốc trên iPhone)")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                Picker("Định dạng trên Band", selection: Binding(
+                    get: { draft.effectiveRenderMode },
+                    set: { draft.effectiveRenderMode = $0 }
+                )) {
+                    ForEach(BandRenderMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
                     }
                 }
+                Text(draft.effectiveRenderMode.descriptionText)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
             }
 
             Section {

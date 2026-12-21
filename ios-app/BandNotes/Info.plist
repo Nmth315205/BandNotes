@@ -17,15 +17,15 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>1.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>4</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>BandNotes cần Bluetooth để kết nối và đồng bộ văn bản trực tiếp lên Xiaomi Smart Band 11.</string>
+	<string>BandNotes cần Bluetooth để kết nối và đồng bộ văn bản trực tiếp lên Xiaomi Smart Band / Watch chạy Vela OS.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>BandNotes cần Bluetooth để giao tiếp với Mi Band qua giao thức MiWear BLE.</string>
 	<key>UIApplicationSceneManifest</key>

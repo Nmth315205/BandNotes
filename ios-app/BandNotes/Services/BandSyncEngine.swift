@@ -91,6 +91,12 @@ public final class BandSyncEngine: ObservableObject {
             )
         }
 
+        let bandVersion = (manifestResp?["version"] as? String) ?? "1.0.0"
+        let bandSupportsBlocks = Self.supportsBlockMarkdown(version: bandVersion)
+        if !bandSupportsBlocks {
+            ble.log("QuickApp trên đồng hồ đang ở v\(bandVersion) (chưa hỗ trợ Markdown Block) — gửi tạm dạng văn bản phẳng. Hãy cập nhật BandNotes.rpk v1.1.0 để xem định dạng Markdown đẹp!")
+        }
+
         let bandEntries = parseManifestEntries(from: manifestResp)
         let plan = Self.computeDeltaPlan(phoneNotes: notes, bandManifest: bandEntries)
 
@@ -141,7 +147,7 @@ public final class BandSyncEngine: ObservableObject {
         // 3. Upload new or content-modified notes in 512-char Base64 chunks (55ms pacing)
         for item in plan.toUpload {
             statusText = "Đang gửi: \(item.title)"
-            try await uploadDocument(item, ble: ble)
+            try await uploadDocument(item, supportsBlocks: bandSupportsBlocks, ble: ble)
             completedOps += 1
             progress = Double(completedOps) / Double(totalOps)
         }
@@ -160,8 +166,18 @@ public final class BandSyncEngine: ObservableObject {
         return summary
     }
 
-    private func uploadDocument(_ item: PreparedBandNote, ble: MiBandBLEManager) async throws {
-        let base64 = item.bodyJsonData.base64EncodedString()
+    nonisolated public static func supportsBlockMarkdown(version: String) -> Bool {
+        let parts = version.split(separator: ".").compactMap { Int($0) }
+        guard parts.count >= 2 else { return false }
+        if parts[0] > 1 { return true }
+        return parts[0] == 1 && parts[1] >= 1
+    }
+
+    private func uploadDocument(_ item: PreparedBandNote, supportsBlocks: Bool, ble: MiBandBLEManager) async throws {
+        let payloadData = supportsBlocks
+            ? item.bodyJsonData
+            : TextProcessor.encodeLegacyPlainBodyJSON(for: item)
+        let base64 = payloadData.base64EncodedString()
         let chunks = splitString(base64, size: Self.chunkBase64Length)
         let combinedHash = TextProcessor.encodeCombinedHash(item)
 
@@ -175,7 +191,7 @@ public final class BandSyncEngine: ObservableObject {
             "updatedAt": Int(Date().timeIntervalSince1970),
             "chars": item.charCount,
             "totalChunks": chunks.count,
-            "totalBytes": item.bodyJsonData.count
+            "totalBytes": payloadData.count
         ], expectingCmd: "doc_ready", timeoutSeconds: 3.0)
 
         for (index, piece) in chunks.enumerated() {

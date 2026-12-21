@@ -11,7 +11,8 @@ import {
   upsertIndexEntry,
   removeIndexEntry,
   computeStorageStats,
-  buildManifestItems
+  buildManifestItems,
+  normalizeReaderBlocks
 } from '../src/common/storeCore.js'
 
 test('decodeBase64ToUtf8 handles Vietnamese text and emojis accurately', () => {
@@ -64,4 +65,34 @@ test('storeCore extracts unique sorted tags and filters correctly', () => {
   assert.equal(updated[0].id, '2')
   const removed = removeIndexEntry(updated, '1')
   assert.equal(removed.length, 2)
+})
+
+test('normalizeReaderBlocks handles v2 Markdown blocks, tables, and legacy v1 paragraphs', () => {
+  const v2 = {
+    v: 2,
+    id: 'n_bio',
+    b: [
+      { t: 'h1', x: 'Ôn tập Sinh 12' },
+      { t: 'todo', c: 1, x: 'Học xong chương 1' },
+      { t: 'table', h: ['Giao tử', '1/4 AB', '1/4 Ab'], r: [['1/2 aB', '1/8 AaBB', '1/8 AaBb']], w: [80, 72, 72] },
+      { t: 'hr' }
+    ]
+  }
+  const blocks = normalizeReaderBlocks(v2)
+  assert.equal(blocks.length, 4)
+  assert.equal(blocks[0].t, 'h1')
+  assert.equal(blocks[1].c, 1)
+  assert.equal(blocks[2].t, 'table')
+  assert.equal(blocks[2].tw, 224)
+  assert.equal(blocks[2].wide, 1)
+  assert.equal(blocks[2].hc.length, 3)
+  assert.equal(blocks[2].hc[0].tw, 72)
+  assert.equal(blocks[2].rc[0].cells[1].txt, '1/8 AaBB')
+  assert.equal(blocks[3].t, 'hr')
+
+  // Legacy v1 fallback
+  const v1Blocks = normalizeReaderBlocks({ id: 'n_old', p: ['Đoạn cũ 1', 'Đoạn cũ 2'] })
+  assert.equal(v1Blocks.length, 2)
+  assert.equal(v1Blocks[0].t, 'p')
+  assert.equal(v1Blocks[0].x, 'Đoạn cũ 1')
 })

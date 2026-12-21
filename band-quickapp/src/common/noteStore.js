@@ -8,7 +8,8 @@ import {
   noteFileUri,
   sortNotes,
   upsertIndexEntry,
-  removeIndexEntry
+  removeIndexEntry,
+  normalizeReaderBlocks
 } from './storeCore'
 
 function ensureNotesDir() {
@@ -141,26 +142,30 @@ export function loadNoteBody(id) {
       success: res => {
         try {
           const parsed = JSON.parse(res.text || '{}')
+          const blocks = normalizeReaderBlocks(parsed)
           const paragraphs = Array.isArray(parsed.p) ? parsed.p : []
           resolve({
             id: parsed.id || id,
+            blocks,
             paragraphs
           })
         } catch (e) {
-          resolve({ id, paragraphs: [] })
+          resolve({ id, blocks: [], paragraphs: [] })
         }
       },
-      fail: () => resolve({ id, paragraphs: [] })
+      fail: () => resolve({ id, blocks: [], paragraphs: [] })
     })
   })
 }
 
-export function saveNoteDocument(meta, paragraphs, rawUtf8Bytes) {
+export function saveNoteDocument(meta, bodyDoc, rawUtf8Bytes) {
   const uri = noteFileUri(meta.id)
-  const payloadText = JSON.stringify({
-    id: meta.id,
-    p: Array.isArray(paragraphs) ? paragraphs : []
-  })
+  const payloadText = (bodyDoc && typeof bodyDoc === 'object' && !Array.isArray(bodyDoc))
+    ? JSON.stringify(bodyDoc)
+    : JSON.stringify({
+        id: meta.id,
+        p: Array.isArray(bodyDoc) ? bodyDoc : []
+      })
 
   return ensureNotesDir().then(() => {
     return new Promise((resolve, reject) => {

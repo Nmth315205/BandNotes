@@ -11,7 +11,7 @@ import {
   saveSyncStatus
 } from './noteStore'
 
-const APP_VERSION = '1.0.3'
+const APP_VERSION = '1.1.0'
 const _root = typeof globalThis !== 'undefined' ? globalThis : {}
 const _shared = _root.__bandnotesBridgeState || (_root.__bandnotesBridgeState = {
   conn: null,
@@ -166,7 +166,9 @@ function handleMessage(rawData) {
       const rawBytes = b64.length > 0 ? decodeBase64ToUint8Array(b64) : null
       const jsonStr = rawBytes ? utf8BytesToString(rawBytes) : '{"p":[]}'
       const body = JSON.parse(jsonStr)
-      const paragraphs = Array.isArray(body.p) ? body.p : []
+      const itemCount = Array.isArray(body.b)
+        ? body.b.length
+        : (Array.isArray(body.p) ? body.p.length : 0)
 
       saveNoteDocument({
         id: session.id,
@@ -177,10 +179,10 @@ function handleMessage(rawData) {
         updatedAt: session.updatedAt,
         chars: session.chars,
         bytes: session.totalBytes || (rawBytes ? rawBytes.byteLength : 0)
-      }, paragraphs, rawBytes).then(() => {
+      }, body, rawBytes).then(() => {
         const now = Math.floor(Date.now() / 1000)
         saveSyncStatus({ connected: true, lastSyncAt: now, lastEvent: `Đã lưu: ${session.title}` })
-        sendReply({ cmd: 'doc_done', id: session.id, count: paragraphs.length })
+        sendReply({ cmd: 'doc_done', id: session.id, count: itemCount })
         emitChange('notes_updated', { id: session.id })
       }).catch(err => {
         sendReply({ cmd: 'doc_error', id: session.id, reason: String(err.message || 'write_failed') })

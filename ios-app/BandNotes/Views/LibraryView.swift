@@ -171,7 +171,7 @@ public struct LibraryView: View {
             }
             .sheet(isPresented: $isCreatingNew) {
                 NoteEditorView(
-                    note: NoteItem(title: "", rawContent: "", stripMarkdown: true),
+                    note: NoteItem(title: "", rawContent: "", stripMarkdown: true, renderMode: .markdown),
                     existingTags: repo.allTags,
                     onSave: { newNote in
                         repo.upsert(newNote)
@@ -266,11 +266,12 @@ public struct LibraryView: View {
                         .font(.caption)
                         .foregroundColor(.blue)
                 }
-                Text(note.stripMarkdown ? "Làm sạch MD" : "Văn bản thuần")
+                Text(note.effectiveRenderMode.shortBadge)
                     .font(.caption2)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.secondary.opacity(0.12))
+                    .background(note.effectiveRenderMode == .markdown ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.12))
+                    .foregroundColor(note.effectiveRenderMode == .markdown ? .accentColor : .primary)
                     .clipShape(Capsule())
                 Spacer()
                 Text("\(previewText.count) ký tự")

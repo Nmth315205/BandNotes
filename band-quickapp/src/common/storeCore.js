@@ -111,3 +111,107 @@ export function buildManifestItems(list) {
     updatedAt: item.updatedAt || 0
   }))
 }
+
+// Normalizes either v2 block documents ({ v: 2, b: [...] }) or legacy v1 ({ p: [...] })
+// into flat, LVGL-friendly block objects with precomputed cell widths for Band 9/10/11.
+export function normalizeReaderBlocks(doc) {
+  if (!doc || typeof doc !== 'object') return []
+
+  if (Array.isArray(doc.b)) {
+    const out = []
+    for (let i = 0; i < doc.b.length; i++) {
+      const raw = doc.b[i]
+      if (!raw || typeof raw !== 'object') continue
+      const t = String(raw.t || 'p')
+
+      if (t === 'table') {
+        const headers = Array.isArray(raw.h) ? raw.h : []
+        const rows = Array.isArray(raw.r) ? raw.r : []
+        const widths = Array.isArray(raw.w) ? raw.w : []
+        let colCount = headers.length
+        for (let r = 0; r < rows.length; r++) {
+          if (Array.isArray(rows[r]) && rows[r].length > colCount) {
+            colCount = rows[r].length
+          }
+        }
+        if (colCount === 0) continue
+
+        const colW = []
+        let totalW = 0
+        for (let c = 0; c < colCount; c++) {
+          const wVal = Number(widths[c])
+          const safeW = !isNaN(wVal) && wVal >= 44 ? Math.min(150, wVal) : 72
+          colW.push(safeW)
+          totalW += safeW
+        }
+
+        const hc = []
+        for (let c = 0; c < colCount; c++) {
+          hc.push({
+            txt: String(headers[c] !== undefined ? headers[c] : ''),
+            w: colW[c],
+            tw: Math.max(32, colW[c] - 8)
+          })
+        }
+
+        const rc = []
+        for (let r = 0; r < rows.length; r++) {
+          const srcRow = Array.isArray(rows[r]) ? rows[r] : []
+          const cells = []
+          for (let c = 0; c < colCount; c++) {
+            cells.push({
+              txt: String(srcRow[c] !== undefined ? srcRow[c] : ''),
+              w: colW[c],
+              tw: Math.max(32, colW[c] - 8)
+            })
+          }
+          rc.push({
+            alt: r % 2 === 1 ? 1 : 0,
+            cells
+          })
+        }
+
+        out.push({
+          t: 'table',
+          tw: Math.max(188, totalW),
+          wide: totalW > 188 ? 1 : 0,
+          hc,
+          rc
+        })
+        continue
+      }
+
+      if (t === 'hr') {
+        out.push({ t: 'hr' })
+        continue
+      }
+
+      out.push({
+        t,
+        x: String(raw.x !== undefined ? raw.x : ''),
+        l: String(raw.l !== undefined ? raw.l : ''),
+        m: String(raw.m !== undefined ? raw.m : (t === 'li' ? '•' : '')),
+        i: Number(raw.i || 0) > 0 ? 1 : 0,
+        c: Number(raw.c || 0) ? 1 : 0
+      })
+    }
+    return out
+  }
+
+  if (Array.isArray(doc.p)) {
+    const out = []
+    for (let i = 0; i < doc.p.length; i++) {
+      out.push({
+        t: 'p',
+        x: String(doc.p[i] !== undefined ? doc.p[i] : ''),
+        l: '',
+        m: '',
+        i: 0,
+        c: 0
+      })
+    }
+    return out
+  }
+
+  return []
+}

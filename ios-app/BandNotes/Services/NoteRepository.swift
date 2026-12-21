@@ -135,14 +135,23 @@ public final class NoteRepository: ObservableObject {
 
                 Bạn có thể soạn **Markdown** hoặc dán **văn bản thuần** ngay trên iPhone, sau đó đẩy lên Xiaomi Smart Band / Watch chạy Vela OS.
 
-                - Bật **Làm sạch Markdown** để tự gỡ ký tự thừa trước khi gửi lên Band.
-                - Gắn **Thẻ (Tag)** và **Ghim ★** để lọc nhanh trên cổ tay.
-                - Đồng bộ **1 chiều (Phone → Band)** với Delta Sync siêu nhanh.
+                ## Tính năng nổi bật
+                - [x] Tiêu đề màu, danh sách & checklist
+                - [x] Bảng Markdown cuộn ngang mượt mà
+                - [ ] Thử bấm **Xem trước Band 212×520** ngay!
+
+                > **Mẹo:** Công thức như $\\frac{1}{8} AaBB$ hay $F_1$ sẽ tự chuẩn hóa gọn cho màn hình đồng hồ.
+
+                | Chế độ | Mô tả |
+                | --- | --- |
+                | Markdown đẹp | Giữ cấu trúc, màu & bảng |
+                | Văn bản sạch | Gọn nhẹ tối đa |
                 """,
                 tag: "Hướng dẫn",
                 isPinned: true,
                 syncToBand: true,
-                stripMarkdown: true
+                stripMarkdown: true,
+                renderMode: .markdown
             )
         ]
         saveNotes()
