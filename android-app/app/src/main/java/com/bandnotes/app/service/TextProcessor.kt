@@ -301,9 +301,10 @@ object TextProcessor {
             }
 
             // 4. Headings
-            Regex("""^(#{1,6})\s+(.+)$""").find(trimmed)?.let { m ->
-                val level = m.groupValues[1].length
-                val heading = cleanInlineMarkdown(m.groupValues[2])
+            val headingMatch = Regex("""^(#{1,6})\s+(.+)$""").find(trimmed)
+            if (headingMatch != null) {
+                val level = headingMatch.groupValues[1].length
+                val heading = cleanInlineMarkdown(headingMatch.groupValues[2])
                 if (heading.isNotEmpty()) {
                     val kind = when (level) {
                         1 -> BandBlock.Kind.H1
@@ -330,20 +331,27 @@ object TextProcessor {
                 continue
             }
 
-            val leadingSpaces = rawLine.takeWhile { it == ' ' || it == '\t' }.sumOf { if (it == '\t') 4 else 1 }
+            var leadingSpaces = 0
+            for (ch in rawLine) {
+                if (ch == ' ') leadingSpaces += 1
+                else if (ch == '\t') leadingSpaces += 4
+                else break
+            }
             val indentLevel = if (leadingSpaces >= 2) 1 else 0
 
             // 6. Checklist
-            Regex("""^[-*+]\s+\[[xX]\]\s+(.+)$""").find(trimmed)?.let { m ->
-                val clean = cleanInlineMarkdown(m.groupValues[1])
+            val doneMatch = Regex("""^[-*+]\s+\[[xX]\]\s+(.+)$""").find(trimmed)
+            if (doneMatch != null) {
+                val clean = cleanInlineMarkdown(doneMatch.groupValues[1])
                 if (clean.isNotEmpty()) {
                     blocks.add(BandBlock(kind = BandBlock.Kind.TODO, text = clean, indent = indentLevel, checked = true))
                 }
                 idx++
                 continue
             }
-            Regex("""^[-*+]\s+\[\s\]\s+(.+)$""").find(trimmed)?.let { m ->
-                val clean = cleanInlineMarkdown(m.groupValues[1])
+            val openMatch = Regex("""^[-*+]\s+\[\s\]\s+(.+)$""").find(trimmed)
+            if (openMatch != null) {
+                val clean = cleanInlineMarkdown(openMatch.groupValues[1])
                 if (clean.isNotEmpty()) {
                     blocks.add(BandBlock(kind = BandBlock.Kind.TODO, text = clean, indent = indentLevel, checked = false))
                 }
@@ -352,8 +360,9 @@ object TextProcessor {
             }
 
             // 7. Unordered list
-            Regex("""^[-*+•◦]\s+(.+)$""").find(trimmed)?.let { m ->
-                val rawBody = m.groupValues[1]
+            val bulletMatch = Regex("""^[-*+•◦]\s+(.+)$""").find(trimmed)
+            if (bulletMatch != null) {
+                val rawBody = bulletMatch.groupValues[1]
                 val marker = if (indentLevel > 0) "◦" else "•"
                 val split = splitLeadingBoldLabel(rawBody)
                 if (split != null) {
@@ -369,9 +378,10 @@ object TextProcessor {
             }
 
             // 8. Ordered / lettered list
-            Regex("""^(\d+[.)]|[a-zA-Z]\))\s+(.+)$""").find(trimmed)?.let { m ->
-                val marker = m.groupValues[1]
-                val rawBody = m.groupValues[2]
+            val orderedMatch = Regex("""^(\d+[.)]|[a-zA-Z]\))\s+(.+)$""").find(trimmed)
+            if (orderedMatch != null) {
+                val marker = orderedMatch.groupValues[1]
+                val rawBody = orderedMatch.groupValues[2]
                 val split = splitLeadingBoldLabel(rawBody)
                 if (split != null) {
                     blocks.add(BandBlock(kind = BandBlock.Kind.LI, text = split.second, label = split.first, marker = marker, indent = indentLevel))
