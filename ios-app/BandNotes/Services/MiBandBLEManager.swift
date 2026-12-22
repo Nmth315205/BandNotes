@@ -170,7 +170,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     }
 
     // MARK: - Connect & Full Handshake (matching battle-tested Band11PhotoVault sequence)
-    public func connect(deviceID: UUID, authKeyHex: String, region: String = "CN") async throws {
+    public func connect(deviceID: UUID, authKeyHex: String, region: String = "CN", quickAppCompatibility: Bool = false) async throws {
         guard let authKey = Self.parseAuthKeyData(authKeyHex) else {
             connectionState = .failed("AuthKey phải dài đúng 32 ký tự hex (hoặc Base64 16 byte)")
             throw MiWearProtocolError.invalidAuthKey
@@ -207,7 +207,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             try await openL1Session()
 
             connectionState = .authenticating
-            try await performMiWearAuth(authKey: authKey, region: region)
+            try await performMiWearAuth(authKey: authKey, region: region, quickAppCompatibility: quickAppCompatibility)
 
             connectionState = .ready
             log("Xác thực miwear-auth THÀNH CÔNG! Đang dò kênh mã hóa & firmware...")
@@ -314,7 +314,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     }
 
     // MARK: - Auth Step 1 / 2 / 3 (miwear-auth)
-    private func performMiWearAuth(authKey: Data, region: String) async throws {
+    private func performMiWearAuth(authKey: Data, region: String, quickAppCompatibility: Bool) async throws {
         let phoneNonce = MiWearCrypto.randomBytes(16)
         var step2Packet: MiWearParsedPacket?
         var matchedVariant: MiWearAuthVariant = .commandAuthField30
@@ -365,7 +365,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         phoneProofInput.append(watchNonce)
         let encryptedNonces = MiWearCrypto.hmacSHA256(key: keys.encKey, message: phoneProofInput)
 
-        let devInfoProto = MiWearProtobuf.buildAuthDeviceInfo(phoneModel: "iPhone", apiLevel: 18.0, region: region)
+        let devInfoProto = MiWearProtobuf.buildAuthDeviceInfo(phoneModel: "BandNotes", apiLevel: 18.0, region: region, quickAppCompatibility: quickAppCompatibility)
         let encryptedDevInfo = MiWearCrypto.aes128CCMEncrypt(
             plaintext: devInfoProto,
             key: keys.encKey,
@@ -378,7 +378,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             variant: matchedVariant
         )
 
-        log("TX Auth Step 3 [\(matchedVariant.rawValue)]: deviceType=iOS(1), \(encryptedDevInfo.count)B...")
+        log("Chế độ tương thích QuickApp: \(quickAppCompatibility ? "bật (Android companion)" : "tắt (iOS companion)").")
         sendPlainProtobuf(step3, label: "AuthStep3")
         let step3Result = try await packetWaiter.wait(timeoutSeconds: 6.0, description: "Auth Step 3") { pkt in
             pkt.type == MiWearProtobuf.CommandType.account && pkt.subtype == 27
@@ -478,8 +478,9 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     }
 
     public func refreshInstalledApps() async throws -> [RpkAppInfo] {
-        try sendEncryptedProtobuf(MiWearProtobuf.buildGetAppList(), label: "GetAppList")
-        let resp = try await packetWaiter.wait(timeoutSeconds: 4.0, description: "GetAppList (20/0)") { pkt in
+        let resp = try await packetWaiter.wait(timeoutSeconds: 4.0, description: "GetAppList (20/0)", sending: {
+            try self.sendEncryptedProtobuf(MiWearProtobuf.buildGetAppList(), label: "GetAppList")
+        }) { pkt in
             pkt.type == MiWearProtobuf.CommandType.thirdPartyApp && pkt.subtype == 0
         }
         let apps = MiWearProtobuf.parseAppList(resp)
@@ -607,8 +608,9 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         }
 
         // 4. Verify via GetAppList (source of truth)
-        try sendEncryptedProtobuf(MiWearProtobuf.buildGetAppList(), label: "GetAppList(verify)")
-        let listReply = try await packetWaiter.wait(timeoutSeconds: 5.0, description: "GetAppList sau cài (20/0)") { pkt in
+        let listReply = try await packetWaiter.wait(timeoutSeconds: 5.0, description: "GetAppList sau cài (20/0)", sending: {
+            try self.sendEncryptedProtobuf(MiWearProtobuf.buildGetAppList(), label: "GetAppList(verify)")
+        }) { pkt in
             pkt.type == MiWearProtobuf.CommandType.thirdPartyApp && pkt.subtype == 0
         }
         let apps = MiWearProtobuf.parseAppList(listReply)
@@ -658,21 +660,19 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         }
 
         if !interconnectOpen {
-            log("Mở QuickApp \(ref.packageName) (20/4), chờ xác nhận khởi chạy (20/6)...")
-            _ = try await packetWaiter.wait(timeoutSeconds: 8.0, description: "QuickApp xác nhận khởi chạy (20/6)", sending: {
-                try self.sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: ref), label: "LaunchApp")
-            }) { pkt in
-                pkt.type == MiWearProtobuf.CommandType.thirdPartyApp && pkt.subtype == 6
-                    && MiWearProtobuf.parseAppStatusRequest(pkt)?.packageName == packageName
-            }
+            let uri = "hap://app/\(ref.packageName)/pages/home"
+            log("Mở QuickApp bằng URI \(uri) (20/4).")
+            try sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: ref, uri: uri), label: "LaunchApp")
+            try await Task.sleep(nanoseconds: 500_000_000)
         }
+        try sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "PhoneAppStatus(connected)")
 
         return ref
     }
 
     public func endInterconnectSession() {
         if let ref = targetAppRef, interconnectOpen, connectionState.isReady {
-            try? sendEncryptedProtobuf(MiWearProtobuf.buildEndInterconnectSession(ref: ref), label: "EndInterconnectSession(20/7)")
+            try? sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 2), label: "PhoneAppStatus(disconnected)")
         }
         interconnectOpen = false
     }
@@ -1011,13 +1011,14 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             log("Band báo InstallResult (20/2): pkg=\(res.packageName), status=\(res.status)")
         }
 
-        // 20/6 confirms launch. Sending 20/7 here would end the session before any data is sent.
+        // 20/6 asks whether the companion app is available. It is not a launch ACK.
         if packet.type == MiWearProtobuf.CommandType.thirdPartyApp && packet.subtype == 6,
            let ref = MiWearProtobuf.parseAppStatusRequest(packet) {
             if ref.packageName == Self.targetPackageName {
                 targetAppRef = ref
                 interconnectOpen = true
-                log("Band xác nhận đã mở \(ref.packageName) (20/6).")
+                try? sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "Auto-PhoneAppStatus(connected)")
+                log("QuickApp yêu cầu trạng thái điện thoại (20/6), đã trả connected (20/7).")
             }
         }
 

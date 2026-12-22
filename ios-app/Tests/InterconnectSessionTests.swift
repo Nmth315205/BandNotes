@@ -4,7 +4,7 @@ import XCTest
 final class InterconnectSessionTests: XCTestCase {
     private enum SendFailure: Error { case disconnected }
 
-    private func launchReply() throws -> MiWearParsedPacket {
+    private func phoneStatusRequest() throws -> MiWearParsedPacket {
         var writer = ProtoWriter()
         writer.writeUInt32(field: 1, value: 20)
         writer.writeUInt32(field: 2, value: 6)
@@ -17,9 +17,9 @@ final class InterconnectSessionTests: XCTestCase {
         return try XCTUnwrap(MiWearProtobuf.parsePacket(writer.data))
     }
 
-    func testLaunchReplyDuringSendIsDelivered() async throws {
+    func testPhoneStatusRequestDuringSendIsDelivered() async throws {
         let waiter = MiWearPacketWaiter()
-        let reply = try launchReply()
+        let reply = try phoneStatusRequest()
         let received = try await waiter.wait(timeoutSeconds: 1, sending: {
             XCTAssertTrue(waiter.deliver(reply))
         }) { packet in
@@ -38,13 +38,30 @@ final class InterconnectSessionTests: XCTestCase {
             }) { _ in true }
             XCTFail("Expected send failure")
         } catch SendFailure.disconnected {
-            XCTAssertFalse(waiter.deliver(try launchReply()))
+            XCTAssertFalse(waiter.deliver(try phoneStatusRequest()))
         }
     }
 
-    func testSessionEndUsesSubtypeSevenAndEndMarkerOne() throws {
+    func testCompatibilityCompanionDeclaresAndroidAndAppCapabilities() throws {
+        let fields = try XCTUnwrap(ProtoReader.parse(MiWearProtobuf.buildAuthDeviceInfo(quickAppCompatibility: true)))
+        XCTAssertEqual(fields.first(where: { $0.number == 1 })?.varint, 0)
+        XCTAssertEqual(fields.first(where: { $0.number == 4 })?.varint, UInt64(UInt32.max))
+    }
+
+    func testLaunchUsesExplicitHomeURI() throws {
         let ref = RpkRef(packageName: "com.band11.notes", fingerprint: Data(repeating: 1, count: 20))
-        let packet = try XCTUnwrap(MiWearProtobuf.parsePacket(MiWearProtobuf.buildEndInterconnectSession(ref: ref)))
+        let uri = "hap://app/com.band11.notes/pages/home"
+        let packet = try XCTUnwrap(MiWearProtobuf.parsePacket(MiWearProtobuf.buildLaunchApp(ref: ref, uri: uri)))
+        let rpk = try XCTUnwrap(ProtoReader.parse(try XCTUnwrap(packet.firstBytes(field: 22))))
+        let launch = try XCTUnwrap(ProtoReader.parse(try XCTUnwrap(rpk.first(where: { $0.number == 6 })?.bytes)))
+        let actualURI = try XCTUnwrap(launch.first(where: { $0.number == 2 })?.bytes)
+        XCTAssertEqual(String(data: actualURI, encoding: .utf8), uri)
+        XCTAssertEqual(packet.subtype, 4)
+    }
+
+    func testPhoneAppStatusUsesSubtypeSevenAndConnectedOne() throws {
+        let ref = RpkRef(packageName: "com.band11.notes", fingerprint: Data(repeating: 1, count: 20))
+        let packet = try XCTUnwrap(MiWearProtobuf.parsePacket(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1)))
         XCTAssertEqual(packet.type, 20)
         XCTAssertEqual(packet.subtype, 7)
         let rpk = try XCTUnwrap(ProtoReader.parse(try XCTUnwrap(packet.firstBytes(field: 22))))

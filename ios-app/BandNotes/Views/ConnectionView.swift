@@ -14,6 +14,7 @@ public struct ConnectionView: View {
     @State private var alertMessage: String?
     @State private var exportRpkURL: URL?
     @State private var showShareSheet = false
+    @AppStorage("quickAppCompatibility") private var quickAppCompatibility = true
 
     public init(
         repo: NoteRepository,
@@ -148,6 +149,12 @@ public struct ConnectionView: View {
                 Text("Quốc tế (GL)").tag("GL")
             }
             .onChange(of: repo.bandProfile.region) { _ in repo.saveProfile() }
+
+            Toggle("Chế độ tương thích QuickApp", isOn: $quickAppCompatibility)
+                .disabled(ble.connectionState.isReady)
+            Text("Khai báo Android companion để hỗ trợ vòng ẩn QuickApp khi dùng iPhone. Thay đổi có hiệu lực khi kết nối lại.")
+                .font(.caption)
+                .foregroundColor(.secondary)
 
             if isScanningAuthKey {
                 HStack(spacing: 10) {
@@ -419,7 +426,8 @@ public struct ConnectionView: View {
                 try await ble.connect(
                     deviceID: uuid,
                     authKeyHex: repo.bandProfile.authKeyHex,
-                    region: repo.bandProfile.region
+                    region: repo.bandProfile.region,
+                    quickAppCompatibility: quickAppCompatibility
                 )
                 if repo.bandProfile.autoSyncEnabled && ble.targetAppRef != nil {
                     onTriggerSync()
