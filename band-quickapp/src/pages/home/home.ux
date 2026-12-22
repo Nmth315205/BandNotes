@@ -51,7 +51,7 @@
 import router from '@system.router'
 import { loadIndex, loadSyncStatus } from '../../common/noteStore'
 import { extractTags, filterNotes } from '../../common/storeCore'
-import { initInterconnect, subscribeSyncEvents } from '../../common/interconnectBridge'
+import { initInterconnect, subscribeSyncEvents, markPageReady } from '../../common/interconnectBridge'
 
 export default {
   private: {
@@ -75,10 +75,9 @@ export default {
         self.connected = !!detail.connected
       }
     })
-    this.refreshData()
   },
   onReady() {
-    this.refreshData()
+    markPageReady()
   },
   onShow() {
     initInterconnect()

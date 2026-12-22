@@ -18,6 +18,8 @@ const MAX_ENCODED_CHARS = 4 * Math.ceil(MAX_DOCUMENT_BYTES / 3)
 const _root = typeof globalThis !== 'undefined' ? globalThis : {}
 const _shared = _root.__bandnotesBridgeState || (_root.__bandnotesBridgeState = {
   conn: null,
+  connected: false,
+  pageReady: false,
   uploadSession: null,
   listeners: []
 })
@@ -58,6 +60,15 @@ function sendReply(obj) {
   } catch (e) {
     console.error('[BandNotes] interconnect send exception', e)
   }
+}
+
+function announceReady() {
+  if (_shared.connected && _shared.pageReady) sendReply({ cmd: 'ready', version: APP_VERSION })
+}
+
+export function markPageReady() {
+  _shared.pageReady = true
+  announceReady()
 }
 
 function vibrateShort() {
@@ -284,16 +295,19 @@ export function initInterconnect() {
     }
     const conn = _shared.conn
     conn.onopen = () => {
-      sendReply({ cmd: 'ready', version: APP_VERSION })
+      _shared.connected = true
+      announceReady()
       saveSyncStatus({ connected: true, lastEvent: 'Đã kết nối iPhone' })
       emitChange('status', { connected: true })
     }
     conn.onclose = () => {
+      _shared.connected = false
       _shared.uploadSession = null
       saveSyncStatus({ connected: false, lastEvent: 'Đã ngắt kết nối' })
       emitChange('status', { connected: false })
     }
     conn.onerror = () => {
+      _shared.connected = false
       _shared.uploadSession = null
       saveSyncStatus({ connected: false, lastEvent: 'Lỗi kết nối BLE' })
       emitChange('status', { connected: false })
@@ -304,9 +318,10 @@ export function initInterconnect() {
     conn.getReadyState({
       success: data => {
         const isOpen = !!(data && data.status === 1)
-        if (isOpen) sendReply({ cmd: 'ready', version: APP_VERSION })
-        saveSyncStatus({ connected: isOpen })
-        emitChange('status', { connected: isOpen })
+        if (isOpen) _shared.connected = true
+        announceReady()
+        saveSyncStatus({ connected: _shared.connected })
+        emitChange('status', { connected: _shared.connected })
       }
     })
   } catch (e) {

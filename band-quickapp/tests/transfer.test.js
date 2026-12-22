@@ -17,22 +17,27 @@ function bridgeHarness(status = 2) {
   const factory = new Function('globalThis', 'interconnect', 'vibrator',
     'decodeBase64ToUint8Array', 'utf8BytesToString', 'buildManifestItems', 'computeStorageStats',
     'loadIndex', 'saveNoteDocument', 'updateNoteMeta', 'deleteNoteDocument', 'clearAllNotes', 'saveSyncStatus',
-    source + '\nreturn { initInterconnect, handleMessage }')
+    source + '\nreturn { initInterconnect, handleMessage, markPageReady }')
   const noop = () => Promise.resolve()
   const bridge = factory({}, { instance: () => conn }, { vibrate() {} },
     decodeBase64ToUint8Array, utf8BytesToString, buildManifestItems, computeStorageStats,
     () => Promise.resolve([]), (...args) => { saved.push(args); return Promise.resolve() },
     noop, noop, noop, noop)
   bridge.initInterconnect()
-  return { conn, sent, saved, message: bridge.handleMessage }
+  return { conn, sent, saved, message: bridge.handleMessage, pageReady: bridge.markPageReady }
 }
 
-test('QuickApp announces readiness on open and when already connected', () => {
+test('QuickApp waits for both the page and connection before announcing readiness', () => {
   const h = bridgeHarness()
   assert.equal(h.sent.length, 0)
   h.conn.onopen()
+  assert.equal(h.sent.length, 0)
+  h.pageReady()
   assert.deepEqual(h.sent[0], { cmd: 'ready', version: '1.1.1' })
-  assert.deepEqual(bridgeHarness(1).sent[0], h.sent[0])
+  const alreadyConnected = bridgeHarness(1)
+  assert.equal(alreadyConnected.sent.length, 0)
+  alreadyConnected.pageReady()
+  assert.deepEqual(alreadyConnected.sent[0], h.sent[0])
 })
 
 test('receiver rejects oversized and invalid allocation requests', () => {
