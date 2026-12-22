@@ -1,7 +1,30 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
 import { attachConnectionHandlers } from '../src/common/connectionCore.js'
 import { legacyReaderBlocks } from '../src/common/legacyReader.js'
+
+test('home reaches first render and stays usable when a native service is unavailable', () => {
+  const source = readFileSync(new URL('../src/pages/home/home.ux', import.meta.url), 'utf8')
+  const script = source.match(/<script>([\s\S]*?)<\/script>/)[1]
+    .replace(/^import .*$/gm, '')
+    .replace('export default', 'module.exports =')
+  let loads = 0
+  const context = {
+    module: { exports: {} }, console: { error() {} },
+    require() { loads++; throw new Error('native service unavailable') }
+  }
+  runInNewContext(script, context)
+  const definition = context.module.exports
+  const page = Object.assign({}, definition.private, definition)
+  page.onInit()
+  assert.equal(loads, 0, 'native services must not run before the first render')
+  assert.doesNotThrow(() => page.onReady())
+  assert.equal(page.servicesReady, false)
+  assert.equal(page.emptyTitle, 'BandNotes đã mở')
+  assert.ok(page.serviceMessage.includes('native service unavailable'))
+})
 
 test('receive callbacks survive missing or throwing legacy readiness API', () => {
   for (const conn of [{}, { getReadyState() { throw new Error('not ready') } }]) {

@@ -1,12 +1,9 @@
 <script>
-import { initInterconnect } from './common/interconnectBridge'
-
 export default {
   onCreate() {
-    initInterconnect()
+    // Keep startup independent of optional native connection/storage modules.
+    // The home page loads services after the first render.
   },
-  onDestroy() {
-    // Interconnect is managed by the Vela runtime lifecycle.
-  }
+  onDestroy() {}
 }
 </script>

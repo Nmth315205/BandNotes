@@ -20,9 +20,9 @@
       <text class="tag-bar-arrow">›</text>
     </div>
 
-    <div class="empty-box" if="{{ filteredNotes.length === 0 }}">
+    <div class="empty-box" if="{{ filteredNotes.length === 0 }}" onclick="startServices">
       <text class="empty-title">{{ emptyTitle }}</text>
-      <text class="empty-desc">Mở app BandNotes trên iPhone để đồng bộ văn bản lên đồng hồ.</text>
+      <text class="empty-desc">{{ serviceMessage }}</text>
     </div>
 
     <list class="note-scroll" if="{{ filteredNotes.length > 0 }}">
@@ -48,10 +48,9 @@
 </template>
 
 <script>
-import router from '@system.router'
-import { loadIndex, loadSyncStatus } from '../../common/noteStore'
 import { extractTags, filterNotes } from '../../common/storeCore'
-import { initInterconnect, subscribeSyncEvents } from '../../common/interconnectBridge'
+let loadIndex = null
+let loadSyncStatus = null
 
 export default {
   private: {
@@ -63,26 +62,46 @@ export default {
     activeTagLabel: 'Chọn thẻ',
     emptyTitle: 'Chưa có văn bản',
     connected: false,
-    unsub: null
+    unsub: null,
+    servicesReady: false,
+    serviceMessage: 'BandNotes đã mở. Đang chuẩn bị ghi chú...'
   },
   onInit() {
-    const self = this
-    initInterconnect()
-    this.unsub = subscribeSyncEvents((evt, detail) => {
-      if (evt === 'notes_updated' || evt === 'sync_complete') {
-        self.refreshData()
-      } else if (evt === 'status' && detail) {
-        self.connected = !!detail.connected
-      }
-    })
-    this.refreshData()
+    // First render requires only the built-in UI and pure filtering helpers.
   },
   onReady() {
-    this.refreshData()
+    this.startServices()
   },
   onShow() {
-    initInterconnect()
-    this.refreshData()
+    if (this.servicesReady) this.refreshData()
+  },
+  startServices() {
+    if (this.servicesReady) {
+      this.refreshData()
+      return
+    }
+    const self = this
+    try {
+      const store = require('../../common/noteStore')
+      loadIndex = store.loadIndex
+      loadSyncStatus = store.loadSyncStatus
+      const bridge = require('../../common/interconnectBridge')
+      this.unsub = bridge.subscribeSyncEvents((evt, detail) => {
+        if (evt === 'notes_updated' || evt === 'sync_complete') {
+          self.refreshData()
+        } else if (evt === 'status' && detail) {
+          self.connected = !!detail.connected
+        }
+      })
+      bridge.initInterconnect()
+      this.servicesReady = true
+      this.serviceMessage = 'Mở BandNotes trên iPhone để đồng bộ ghi chú.'
+      this.refreshData()
+    } catch (error) {
+      this.emptyTitle = 'BandNotes đã mở'
+      this.serviceMessage = 'Dịch vụ chưa sẵn sàng. Chạm để thử lại: ' + String(error && error.message ? error.message : error)
+      console.error('[BandNotes] startup service error', error)
+    }
   },
   onDestroy() {
     if (this.unsub) {
@@ -92,6 +111,7 @@ export default {
   },
   refreshData() {
     const self = this
+    if (!loadIndex || !loadSyncStatus) return
     loadIndex().then(list => {
       self.allNotes = list || []
       self.tags = extractTags(self.allNotes)
@@ -102,9 +122,14 @@ export default {
         }
       }
       self.applyFilter()
+    }).catch(error => {
+      self.emptyTitle = 'BandNotes đã mở'
+      self.serviceMessage = 'Không đọc được ghi chú: ' + String(error)
     })
     loadSyncStatus().then(st => {
       self.connected = !!st.connected
+    }).catch(() => {
+      self.connected = false
     })
   },
   applyFilter() {
@@ -143,6 +168,7 @@ export default {
     const safeIdx = isNaN(idx) ? 0 : Math.max(0, Math.min(idx, this.filteredNotes.length - 1))
     const item = this.filteredNotes[safeIdx]
     if (!item) return
+    const router = require('@system.router')
     router.push({
       uri: 'pages/reader',
       params: {
@@ -154,6 +180,7 @@ export default {
     })
   },
   openSync() {
+    const router = require('@system.router')
     router.push({ uri: 'pages/sync' })
   }
 }
