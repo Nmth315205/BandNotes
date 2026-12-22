@@ -62,7 +62,13 @@ jobs:
           path: ios-app/BandNotes/Resources
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 180 \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip \
+            --output "$RUNNER_TEMP/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-release"
+          chmod +x "$RUNNER_TEMP/xcodegen-release/xcodegen/bin/xcodegen"
+          echo "$RUNNER_TEMP/xcodegen-release/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Generate Xcode project
         working-directory: ios-app
