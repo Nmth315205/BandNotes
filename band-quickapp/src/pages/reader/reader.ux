@@ -14,7 +14,7 @@
       <text class="empty-text">Văn bản trống</text>
     </div>
 
-    <scroll class="reader-scroll" scroll-y="true" if="{{ blocks.length > 0 }}">
+    <scroll id="readerScroll" class="reader-scroll" scroll-y="true" if="{{ blocks.length > 0 }}">
       <div class="block-wrap" for="{{ (idx, block) in blocks }}">
         <!-- Heading 1 -->
         <div class="h1-box" if="{{ block.t === 'h1' }}">
@@ -98,7 +98,12 @@
       </div>
 
       <div class="end-spacer">
-        <text class="end-mark">— Hết —</text>
+        <div class="page-controls" if="{{ pageCount > 1 }}">
+          <text class="page-button" onclick="previousPage">‹ Trước</text>
+          <text class="end-mark">{{ pageIndex + 1 }}/{{ pageCount }}</text>
+          <text class="page-button" onclick="nextPage">Sau ›</text>
+        </div>
+        <text class="end-mark" if="{{ pageIndex + 1 === pageCount }}">— Hết —</text>
       </div>
     </scroll>
 
@@ -127,6 +132,10 @@ export default {
   },
   private: {
     blocks: [],
+    allBlocks: [],
+    destroyed: false,
+    pageIndex: 0,
+    pageCount: 1,
     fontSize: 'M',
     fontClass: 'font-m',
     subFontClass: 'sub-m',
@@ -136,13 +145,17 @@ export default {
     keepOn: false
   },
   onInit() {
+    this.destroyed = false
     this.syncFontClasses()
-    this.loadContent()
   },
   onShow() {
+    this.destroyed = false
     this.loadContent()
   },
   onDestroy() {
+    this.destroyed = true
+    this.allBlocks = []
+    this.blocks = []
     if (this.keepOn) {
       this.setKeepScreen(false)
     }
@@ -171,14 +184,34 @@ export default {
   loadContent() {
     const self = this
     loadPrefs().then(prefs => {
+      if (self.destroyed) return
       self.fontSize = prefs.fontSize
       self.syncFontClasses()
     })
     if (this.id) {
       loadNoteBody(this.id).then(doc => {
-        self.blocks = (doc && Array.isArray(doc.blocks)) ? doc.blocks : []
+        if (self.destroyed) return
+        self.allBlocks = (doc && Array.isArray(doc.blocks)) ? doc.blocks : []
+        self.pageCount = Math.max(1, Math.ceil(self.allBlocks.length / 12))
+        self.showPage(Math.min(self.pageIndex, self.pageCount - 1))
       })
     }
+  },
+  showPage(index) {
+    this.pageIndex = Math.max(0, Math.min(index, this.pageCount - 1))
+    const start = this.pageIndex * 12
+    this.blocks = (this.allBlocks || []).slice(start, start + 12)
+    setTimeout(() => {
+      if (this.destroyed) return
+      const scroll = this.$element('readerScroll')
+      if (scroll) scroll.scrollTo({ top: 0, behavior: 'instant' })
+    }, 0)
+  },
+  previousPage() {
+    this.showPage(this.pageIndex - 1)
+  },
+  nextPage() {
+    this.showPage(this.pageIndex + 1)
   },
   cycleFontSize() {
     const order = ['S', 'M', 'L']
@@ -573,11 +606,25 @@ export default {
 .code-l { font-size: 17px; line-height: 24px; }
 
 .end-spacer {
+  flex-direction: column;
   width: 190px;
   padding-top: 8px;
   padding-bottom: 16px;
   justify-content: center;
   align-items: center;
+}
+
+.page-controls {
+  width: 190px;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 12px;
+}
+
+.page-button {
+  color: #60a5fa;
+  font-size: 15px;
+  padding: 8px;
 }
 
 .end-mark {

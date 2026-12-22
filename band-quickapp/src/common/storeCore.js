@@ -171,13 +171,16 @@ export function normalizeReaderBlocks(doc) {
           })
         }
 
-        out.push({
-          t: 'table',
-          tw: Math.max(188, totalW),
-          wide: totalW > 188 ? 1 : 0,
-          hc,
-          rc
-        })
+        const rowCount = Math.max(1, rc.length)
+        for (let start = 0; start < rowCount; start += 8) {
+          out.push({
+            t: 'table',
+            tw: Math.max(188, totalW),
+            wide: totalW > 188 ? 1 : 0,
+            hc,
+            rc: rc.slice(start, start + 8)
+          })
+        }
         continue
       }
 

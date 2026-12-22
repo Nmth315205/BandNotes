@@ -25,7 +25,7 @@ jobs:
 
       - name: Run QuickApp unit tests
         working-directory: band-quickapp
-        run: node --test tests/quickapp.test.js
+        run: node --test tests/quickapp.test.js tests/transfer.test.js
 
       - name: Install aiot-toolkit & build signed .rpk
         working-directory: band-quickapp
@@ -210,4 +210,3 @@ jobs:
             release-files/BandNotes-android.apk
             release-files/BandNotes-unsigned.ipa
             release-files/BandNotes.rpk
-

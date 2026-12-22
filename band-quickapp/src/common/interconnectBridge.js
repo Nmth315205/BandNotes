@@ -11,7 +11,10 @@ import {
   saveSyncStatus
 } from './noteStore'
 
-const APP_VERSION = '1.1.0'
+const APP_VERSION = '1.1.1'
+const MAX_DOCUMENT_BYTES = 64 * 1024
+const MAX_CHUNK_CHARS = 512
+const MAX_ENCODED_CHARS = 4 * Math.ceil(MAX_DOCUMENT_BYTES / 3)
 const _root = typeof globalThis !== 'undefined' ? globalThis : {}
 const _shared = _root.__bandnotesBridgeState || (_root.__bandnotesBridgeState = {
   conn: null,
@@ -108,6 +111,21 @@ function handleMessage(rawData) {
 
   if (cmd === 'doc_start') {
     const totalChunks = Math.max(0, Number(msg.totalChunks || 0))
+    const totalBytes = Number(msg.totalBytes || 0)
+    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > Math.ceil(MAX_ENCODED_CHARS / MAX_CHUNK_CHARS) ||
+        !Number.isInteger(totalBytes) || totalBytes < 0 || totalBytes > MAX_DOCUMENT_BYTES) {
+      sendReply({ cmd: 'doc_error', id: String(msg.id || ''), reason: 'document_too_large_or_invalid' })
+      return
+    }
+    if (_shared.uploadSession) {
+      if (_shared.uploadSession.id === String(msg.id || '') && _shared.uploadSession.hash === String(msg.hash || '') &&
+          _shared.uploadSession.totalChunks === totalChunks && _shared.uploadSession.totalBytes === totalBytes) {
+        sendReply({ cmd: 'doc_ready', id: _shared.uploadSession.id })
+      } else {
+        sendReply({ cmd: 'doc_error', id: String(msg.id || ''), reason: 'upload_busy' })
+      }
+      return
+    }
     _shared.uploadSession = {
       id: String(msg.id || ''),
       title: String(msg.title || 'Không tiêu đề'),
@@ -116,9 +134,10 @@ function handleMessage(rawData) {
       hash: String(msg.hash || ''),
       updatedAt: Number(msg.updatedAt || 0),
       chars: Number(msg.chars || 0),
-      totalBytes: Number(msg.totalBytes || 0),
+      totalBytes,
       totalChunks,
       received: 0,
+      encodedChars: 0,
       chunks: new Array(totalChunks)
     }
     saveSyncStatus({ connected: true, lastEvent: `Đang nhận: ${_shared.uploadSession.title}` })
@@ -131,13 +150,22 @@ function handleMessage(rawData) {
     const uploadSession = _shared.uploadSession
     if (!uploadSession || uploadSession.id !== String(msg.id || '')) return
     const idx = Number(msg.index)
-    if (idx >= 0 && idx < uploadSession.totalChunks) {
+    const piece = String(msg.data || '')
+    if (Number.isInteger(idx) && idx >= 0 && idx < uploadSession.totalChunks && piece.length <= MAX_CHUNK_CHARS) {
+      const previousLength = (uploadSession.chunks[idx] || '').length
+      const nextLength = uploadSession.encodedChars - previousLength + piece.length
+      if (nextLength > MAX_ENCODED_CHARS) {
+        _shared.uploadSession = null
+        sendReply({ cmd: 'doc_error', id: uploadSession.id, reason: 'document_too_large_or_invalid' })
+        return
+      }
       if (uploadSession.chunks[idx] === undefined) {
         uploadSession.received++
       }
-      uploadSession.chunks[idx] = String(msg.data || '')
+      uploadSession.chunks[idx] = piece
+      uploadSession.encodedChars = nextLength
       sendReply({ cmd: 'chunk_ack', id: uploadSession.id, index: idx })
-      emitChange('progress', {
+      if (uploadSession.received % 4 === 0 || uploadSession.received === uploadSession.totalChunks) emitChange('progress', {
         title: uploadSession.title,
         received: uploadSession.received,
         total: uploadSession.totalChunks
@@ -163,7 +191,12 @@ function handleMessage(rawData) {
 
     try {
       const b64 = session.chunks.join('')
+      session.chunks = []
       const rawBytes = b64.length > 0 ? decodeBase64ToUint8Array(b64) : null
+      if (rawBytes && (rawBytes.byteLength > MAX_DOCUMENT_BYTES || (session.totalBytes > 0 && rawBytes.byteLength !== session.totalBytes))) {
+        sendReply({ cmd: 'doc_error', id: session.id, reason: 'size_mismatch' })
+        return
+      }
       const jsonStr = rawBytes ? utf8BytesToString(rawBytes) : '{"p":[]}'
       const body = JSON.parse(jsonStr)
       const itemCount = Array.isArray(body.b)
@@ -250,14 +283,8 @@ export function initInterconnect() {
       _shared.conn = interconnect.instance()
     }
     const conn = _shared.conn
-    conn.getReadyState({
-      success: data => {
-        const isOpen = !!(data && data.status === 1)
-        saveSyncStatus({ connected: isOpen })
-        emitChange('status', { connected: isOpen })
-      }
-    })
     conn.onopen = () => {
+      sendReply({ cmd: 'ready', version: APP_VERSION })
       saveSyncStatus({ connected: true, lastEvent: 'Đã kết nối iPhone' })
       emitChange('status', { connected: true })
     }
@@ -274,6 +301,14 @@ export function initInterconnect() {
     conn.onmessage = evt => {
       handleMessage(evt && evt.data !== undefined ? evt.data : evt)
     }
+    conn.getReadyState({
+      success: data => {
+        const isOpen = !!(data && data.status === 1)
+        if (isOpen) sendReply({ cmd: 'ready', version: APP_VERSION })
+        saveSyncStatus({ connected: isOpen })
+        emitChange('status', { connected: isOpen })
+      }
+    })
   } catch (e) {
     // Allow graceful fallback if simulator lacks interconnect.
   }

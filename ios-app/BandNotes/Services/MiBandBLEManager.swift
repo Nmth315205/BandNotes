@@ -55,6 +55,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     @Published public var watchHMACVerified: Bool?
     @Published public var supportsThirdPartyApp: Bool?
     @Published public var isProbing: Bool = false
+    @Published public private(set) var isConnecting = false
     @Published public var sessionHijackDetected: Bool = false
     @Published public var installedApps: [RpkAppInfo] = []
     @Published public var targetAppRef: RpkRef?
@@ -67,6 +68,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     private var centralManager: CBCentralManager!
     private var peripheralsById: [UUID: CBPeripheral] = [:]
     private var activePeripheral: CBPeripheral?
+    private var sessionGeneration = UUID()
     private var writeCharacteristic: CBCharacteristic?
     private var notifyCharacteristics: [CBCharacteristic] = []
 
@@ -97,14 +99,18 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     }
 
     public func log(_ message: String) {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
-        let line = "[\(formatter.string(from: Date()))] \(message)"
+        let line = "[\(logFormatter.string(from: Date()))] \(message)"
         logs.insert(line, at: 0)
         if logs.count > 200 {
             logs.removeLast(logs.count - 200)
         }
     }
+
+    private let logFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
 
     // MARK: - AuthKey Parsing (accepts 32-char hex OR 16-byte Base64)
     nonisolated public static func parseAuthKeyData(_ input: String) -> Data? {
@@ -120,6 +126,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
 
     // MARK: - Discovery (retrieveConnectedPeripherals + scanForPeripherals)
     public func startDiscovery() {
+        guard !isConnecting else { return }
         guard centralManager.state == .poweredOn else {
             log("Bluetooth chưa bật (state=\(centralManager.state.rawValue)).")
             return
@@ -171,6 +178,12 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
 
     // MARK: - Connect & Full Handshake (matching battle-tested Band11PhotoVault sequence)
     public func connect(deviceID: UUID, authKeyHex: String, region: String = "CN", quickAppCompatibility: Bool = false) async throws {
+        guard !isConnecting else {
+            throw MiWearProtocolError.handshakeFailed("Đang kết nối vòng, vui lòng chờ hoàn tất.")
+        }
+        if connectionState.isReady, activePeripheral?.identifier == deviceID { return }
+        isConnecting = true
+        defer { isConnecting = false }
         guard let authKey = Self.parseAuthKeyData(authKeyHex) else {
             connectionState = .failed("AuthKey phải dài đúng 32 ký tự hex (hoặc Base64 16 byte)")
             throw MiWearProtocolError.invalidAuthKey
@@ -194,6 +207,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         }
 
         resetSessionState()
+        let generation = sessionGeneration
         activePeripheral = peripheral
         connectedPeripheralName = peripheral.name ?? "Xiaomi Band"
         connectionState = .connecting
@@ -209,13 +223,23 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             connectionState = .authenticating
             try await performMiWearAuth(authKey: authKey, region: region, quickAppCompatibility: quickAppCompatibility)
 
-            connectionState = .ready
             log("Xác thực miwear-auth THÀNH CÔNG! Đang dò kênh mã hóa & firmware...")
 
             // Give Band 11 a brief moment to process ACK(1) and switch into post-auth mode
             try? await Task.sleep(nanoseconds: 150_000_000)
             await probeBandCapabilities()
+            try Task.checkCancellation()
+            guard generation == sessionGeneration else { throw CancellationError() }
+            guard deviceInfo != nil, activeCipherMode != nil else {
+                throw MiWearProtocolError.handshakeFailed("Vòng chưa trả thông tin thiết bị. Hãy kết nối lại sau khi tắt Mi Fitness.")
+            }
+            connectionState = .ready
+        } catch is CancellationError {
+            if generation == sessionGeneration { connectionState = .disconnected }
+            log("Đã hủy tác vụ kết nối.")
+            throw CancellationError()
         } catch {
+            guard generation == sessionGeneration else { throw CancellationError() }
             connectionState = .failed(error.localizedDescription)
             log("Kết nối thất bại: \(error.localizedDescription)")
             throw error
@@ -233,6 +257,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     }
 
     private func resetSessionState() {
+        sessionGeneration = UUID()
         pendingConnectContinuation?.resume(throwing: CancellationError())
         pendingConnectContinuation = nil
         pendingDiscoveryContinuation?.resume(throwing: CancellationError())
@@ -262,6 +287,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
 
     // MARK: - BLE Low-Level Steps
     private func connectPeripheral(_ peripheral: CBPeripheral) async throws {
+        if peripheral.state == .connected { return }
         peripheral.delegate = self
         if peripheral.state == .connected { return }
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
@@ -413,6 +439,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         ]
 
         for mode in probeOrder {
+            guard !Task.isCancelled, sessionKeys != nil else { return }
             activeCipherMode = mode
             rxCipherMode = nil
             ccmTxCounter = 0
@@ -472,8 +499,8 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             supportsThirdPartyApp = true
             log("THIRDPARTY_APP (type=20) HỖ TRỢ! Tìm thấy \(apps.count) QuickApp đã cài.")
         } catch {
-            supportsThirdPartyApp = false
-            log("GetDeviceInfo OK nhưng THIRDPARTY_APP (type=20) không phản hồi (firmware Global stock có thể khóa cài .rpk qua BLE).")
+            supportsThirdPartyApp = nil
+            log("Chưa xác nhận được danh sách QuickApp: \(error.localizedDescription)")
         }
     }
 
@@ -482,6 +509,9 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             try self.sendEncryptedProtobuf(MiWearProtobuf.buildGetAppList(), label: "GetAppList")
         }) { pkt in
             pkt.type == MiWearProtobuf.CommandType.thirdPartyApp && pkt.subtype == 0
+        }
+        if let status = resp.status, status != 0 {
+            throw MiWearProtocolError.interconnectFailed("Vòng trả lỗi GetAppList (status=\(status)).")
         }
         let apps = MiWearProtobuf.parseAppList(resp)
         self.installedApps = apps
@@ -662,8 +692,20 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         if !interconnectOpen {
             let uri = "hap://app/\(ref.packageName)/pages/home"
             log("Mở QuickApp bằng URI \(uri) (20/4).")
-            try sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: ref, uri: uri), label: "LaunchApp")
-            try await Task.sleep(nanoseconds: 500_000_000)
+            let supportsReady = installedApps.contains { $0.packageName == packageName && $0.versionCode >= 6 }
+            if supportsReady {
+                _ = try await waitForInterconnectJSON(timeoutSeconds: 10.0, sending: {
+                    try self.sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: ref, uri: uri), label: "LaunchApp")
+                }) { ($0["cmd"] as? String) == "ready" }
+                log("QuickApp đã báo sẵn sàng nhận dữ liệu.")
+            } else {
+                _ = try? await packetWaiter.wait(timeoutSeconds: 8.0, description: "QuickApp yêu cầu kết nối", sending: {
+                    try self.sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: ref, uri: uri), label: "LaunchApp")
+                }) { pkt in
+                    pkt.type == MiWearProtobuf.CommandType.thirdPartyApp && pkt.subtype == 6
+                        && MiWearProtobuf.parseAppStatusRequest(pkt)?.packageName == packageName
+                }
+            }
         }
         try sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "PhoneAppStatus(connected)")
 
@@ -671,7 +713,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     }
 
     public func endInterconnectSession() {
-        if let ref = targetAppRef, interconnectOpen, connectionState.isReady {
+        if let ref = targetAppRef, connectionState.isReady {
             try? sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 2), label: "PhoneAppStatus(disconnected)")
         }
         interconnectOpen = false
@@ -680,7 +722,8 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     public func sendInterconnectJSON(
         _ object: [String: Any],
         expectingCmd: String? = nil,
-        timeoutSeconds: Double = 4.0
+        timeoutSeconds: Double = 4.0,
+        matching responseMatches: (([String: Any]) -> Bool)? = nil
     ) async throws -> [String: Any]? {
         guard let ref = targetAppRef else {
             throw MiWearProtocolError.interconnectFailed("Kênh Interconnect chưa sẵn sàng.")
@@ -688,11 +731,12 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         let payload = try JSONSerialization.data(withJSONObject: object, options: [])
         let pkt = MiWearProtobuf.buildSendInterconnectMessage(ref: ref, payload: payload)
 
-        if let expected = expectingCmd {
+        if expectingCmd != nil || responseMatches != nil {
             return try await waitForInterconnectJSON(timeoutSeconds: timeoutSeconds, sending: {
                 try self.sendEncryptedProtobuf(pkt, label: "IC:\(object["cmd"] ?? "")")
             }) { json in
-                (json["cmd"] as? String) == expected
+                (expectingCmd == nil || (json["cmd"] as? String) == expectingCmd)
+                    && (responseMatches?(json) ?? true)
             }
         } else {
             try sendEncryptedProtobuf(pkt, label: "IC:\(object["cmd"] ?? "")", logVerbose: false)
@@ -1016,7 +1060,6 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
            let ref = MiWearProtobuf.parseAppStatusRequest(packet) {
             if ref.packageName == Self.targetPackageName {
                 targetAppRef = ref
-                interconnectOpen = true
                 try? sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "Auto-PhoneAppStatus(connected)")
                 log("QuickApp yêu cầu trạng thái điện thoại (20/6), đã trả connected (20/7).")
             }
