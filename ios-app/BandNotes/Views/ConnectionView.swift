@@ -436,7 +436,7 @@ public struct ConnectionView: View {
         Task {
             do {
                 let app = try await ble.installRpk(data: data)
-                alertMessage = "Đã cài thành công \(app.name) v\(app.versionCode) lên Mi Band!"
+                alertMessage = "Đồng hồ đã xác nhận có \(app.name) v\(app.versionCode) trong danh sách ứng dụng. Hãy mở BandNotes trên đồng hồ rồi đồng bộ. Việc hiển thị biểu tượng và chạy ứng dụng chưa được kiểm chứng tự động."
             } catch {
                 alertMessage = error.localizedDescription
             }

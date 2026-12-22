@@ -519,6 +519,8 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         }
 
         isInstallingRpk = true
+        targetAppRef = nil
+        interconnectOpen = false
         installProgress = 0
         installStatusText = "Đang chuẩn bị cài đặt .rpk (\(data.count / 1024) KB)..."
         lastRPKInstallResult = nil
@@ -605,22 +607,20 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         self.installedApps = apps
         log("GetAppList sau cài: \(apps.map(\.packageName))")
 
-        let installed = apps.first(where: { $0.packageName == meta.packageName })
-            ?? (listReply.rawData.range(of: Data(meta.packageName.utf8)) != nil
-                ? RpkAppInfo(packageName: meta.packageName, fingerprint: Data(), versionCode: meta.versionCode, canRemove: true, name: meta.name)
-                : nil)
-
-        guard let confirmedApp = installed else {
-            let hint = lastRPKInstallResult.map { " (status=\($0.status))" } ?? ""
-            throw MiWearProtocolError.installFailed("Đã truyền xong Mass nhưng GetAppList chưa thấy \(meta.packageName)\(hint).")
-        }
+        let confirmedApp = try RpkInstallationVerification.confirm(
+            packageName: meta.packageName,
+            minimumVersion: meta.versionCode,
+            apps: apps,
+            result: lastRPKInstallResult
+        )
 
         self.targetAppRef = confirmedApp.ref
         log("Cài đặt THÀNH CÔNG \(confirmedApp.name) v\(confirmedApp.versionCode)!")
 
         try? sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: confirmedApp.ref), label: "LaunchApp")
         try? sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: confirmedApp.ref, status: 1), label: "PhoneAppStatus(1)")
-        interconnectOpen = true
+        // Sending launch/status commands does not confirm an Interconnect handshake.
+        // Leave it closed until the normal connection flow receives a response.
         return confirmedApp
     }
 
