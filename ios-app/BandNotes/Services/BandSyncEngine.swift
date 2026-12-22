@@ -70,7 +70,10 @@ public final class BandSyncEngine: ObservableObject {
         isSyncing = true
         progress = 0
         statusText = "Đang mở kênh BandNotes..."
-        defer { isSyncing = false }
+        defer {
+            ble.endInterconnectSession()
+            isSyncing = false
+        }
 
         _ = try await ble.ensureInterconnectReady(packageName: MiBandBLEManager.targetPackageName)
 

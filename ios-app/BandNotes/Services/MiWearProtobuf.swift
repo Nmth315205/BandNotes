@@ -321,7 +321,7 @@ public enum MiWearProtobuf {
     }
 
     public static func buildPhoneAppStatus(ref: RpkRef, status: UInt32) -> Data {
-        // status: 1 = connected, 2 = disconnected, 3 = not installed
+        // Legacy API. Field 8 is RpkSessionEnd, not a phone connection status.
         var w = ProtoWriter()
         w.writeUInt32(field: 1, value: CommandType.thirdPartyApp)
         w.writeUInt32(field: 2, value: 7)
@@ -332,6 +332,10 @@ public enum MiWearProtobuf {
             }
         }
         return w.data
+    }
+
+    public static func buildEndInterconnectSession(ref: RpkRef) -> Data {
+        buildPhoneAppStatus(ref: ref, status: 1)
     }
 
     public static func buildSendInterconnectMessage(ref: RpkRef, payload: Data) -> Data {

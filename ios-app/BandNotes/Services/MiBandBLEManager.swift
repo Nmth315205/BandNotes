@@ -223,10 +223,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     }
 
     public func disconnect() {
-        if let ref = targetAppRef, interconnectOpen, connectionState.isReady {
-            let pkt = MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 2)
-            try? sendEncryptedProtobuf(pkt)
-        }
+        endInterconnectSession()
         if let p = activePeripheral {
             centralManager.cancelPeripheralConnection(p)
         }
@@ -631,6 +628,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         self.targetAppRef = confirmedApp.ref
         log("Đã xác nhận gói \(confirmedApp.name) v\(confirmedApp.versionCode), đang kiểm tra khởi chạy...")
         if confirmedApp.packageName == Self.targetPackageName {
+            defer { endInterconnectSession() }
             installStatusText = "Đang mở BandNotes và chờ phản hồi..."
             do {
                 _ = try await ensureInterconnectReady()
@@ -660,19 +658,23 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         }
 
         if !interconnectOpen {
-            log("Mở QuickApp \(ref.packageName) (20/4) & bắt tay Interconnect (20/7)...")
-            try sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: ref), label: "LaunchApp")
-            _ = try? await packetWaiter.wait(timeoutSeconds: 2.5, description: "AppStatusRequest (20/6)") { pkt in
+            log("Mở QuickApp \(ref.packageName) (20/4), chờ xác nhận khởi chạy (20/6)...")
+            _ = try await packetWaiter.wait(timeoutSeconds: 8.0, description: "QuickApp xác nhận khởi chạy (20/6)", sending: {
+                try self.sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: ref), label: "LaunchApp")
+            }) { pkt in
                 pkt.type == MiWearProtobuf.CommandType.thirdPartyApp && pkt.subtype == 6
+                    && MiWearProtobuf.parseAppStatusRequest(pkt)?.packageName == packageName
             }
-            try sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "PhoneAppStatus(1)")
-            try await Task.sleep(nanoseconds: 500_000_000)
-        } else {
-            try sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "PhoneAppStatus(1)")
-            try await Task.sleep(nanoseconds: 120_000_000)
         }
 
         return ref
+    }
+
+    public func endInterconnectSession() {
+        if let ref = targetAppRef, interconnectOpen, connectionState.isReady {
+            try? sendEncryptedProtobuf(MiWearProtobuf.buildEndInterconnectSession(ref: ref), label: "EndInterconnectSession(20/7)")
+        }
+        interconnectOpen = false
     }
 
     public func sendInterconnectJSON(
@@ -1009,14 +1011,13 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             log("Band báo InstallResult (20/2): pkg=\(res.packageName), status=\(res.status)")
         }
 
-        // Global auto-responder for 20/6 AppStatusRequest so opening app on watch auto-connects channel
+        // 20/6 confirms launch. Sending 20/7 here would end the session before any data is sent.
         if packet.type == MiWearProtobuf.CommandType.thirdPartyApp && packet.subtype == 6,
            let ref = MiWearProtobuf.parseAppStatusRequest(packet) {
             if ref.packageName == Self.targetPackageName {
                 targetAppRef = ref
                 interconnectOpen = true
-                try? sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "Auto-PhoneAppStatus(1)")
-                log("Band mở \(ref.packageName) → tự động trả 20/7 (connected).")
+                log("Band xác nhận đã mở \(ref.packageName) (20/6).")
             }
         }
 
