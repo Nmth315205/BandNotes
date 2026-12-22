@@ -499,6 +499,12 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     // MARK: - Install Signed .rpk over Mass Channel 2 (op=1 Plain)
     public func installRpk(data: Data) async throws -> RpkAppInfo {
         guard connectionState.isReady else { throw MiWearProtocolError.notConnected }
+        guard !isInstallingRpk else {
+            throw MiWearProtocolError.installFailed("Đang cài ứng dụng, vui lòng đợi hoàn tất.")
+        }
+        guard interconnectWaiters.isEmpty else {
+            throw MiWearProtocolError.installFailed("Đang chờ phản hồi đồng bộ, vui lòng thử cài sau khi đồng bộ kết thúc.")
+        }
         guard !isProbing else {
             throw MiWearProtocolError.installFailed("Đang dò kênh mã hóa & kiểm tra thiết bị — vui lòng đợi vài giây rồi bấm lại.")
         }
@@ -519,6 +525,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         }
 
         isInstallingRpk = true
+        interconnectOpen = false
         installProgress = 0
         installStatusText = "Đang chuẩn bị cài đặt .rpk (\(data.count / 1024) KB)..."
         lastRPKInstallResult = nil
@@ -593,6 +600,12 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         }
         if let res = lastRPKInstallResult {
             log("Band báo InstallResult (20/2): pkg=\(res.packageName), status=\(res.status)")
+            guard res.packageName.isEmpty || res.packageName == meta.packageName else {
+                throw MiWearProtocolError.installFailed("Nhận kết quả cài đặt của gói khác: \(res.packageName). Hãy kết nối lại rồi thử lại.")
+            }
+            guard res.status == 0 else {
+                throw MiWearProtocolError.installFailed("Vòng từ chối cài \(meta.packageName) (InstallResult status=\(res.status)).")
+            }
             try? await Task.sleep(nanoseconds: 400_000_000)
         }
 
@@ -606,21 +619,27 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         log("GetAppList sau cài: \(apps.map(\.packageName))")
 
         let installed = apps.first(where: { $0.packageName == meta.packageName })
-            ?? (listReply.rawData.range(of: Data(meta.packageName.utf8)) != nil
-                ? RpkAppInfo(packageName: meta.packageName, fingerprint: Data(), versionCode: meta.versionCode, canRemove: true, name: meta.name)
-                : nil)
 
         guard let confirmedApp = installed else {
             let hint = lastRPKInstallResult.map { " (status=\($0.status))" } ?? ""
             throw MiWearProtocolError.installFailed("Đã truyền xong Mass nhưng GetAppList chưa thấy \(meta.packageName)\(hint).")
         }
+        guard confirmedApp.versionCode >= meta.versionCode else {
+            throw MiWearProtocolError.installFailed("Vòng vẫn báo bản v\(confirmedApp.versionCode), chưa xác nhận bản v\(meta.versionCode) vừa cài.")
+        }
 
         self.targetAppRef = confirmedApp.ref
-        log("Cài đặt THÀNH CÔNG \(confirmedApp.name) v\(confirmedApp.versionCode)!")
-
-        try? sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: confirmedApp.ref), label: "LaunchApp")
-        try? sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: confirmedApp.ref, status: 1), label: "PhoneAppStatus(1)")
-        interconnectOpen = true
+        log("Đã xác nhận gói \(confirmedApp.name) v\(confirmedApp.versionCode), đang kiểm tra khởi chạy...")
+        if confirmedApp.packageName == Self.targetPackageName {
+            installStatusText = "Đang mở BandNotes và chờ phản hồi..."
+            do {
+                _ = try await ensureInterconnectReady()
+                _ = try await sendInterconnectJSON(["cmd": "manifest_req"], expectingCmd: "manifest_res", timeoutSeconds: 8.0)
+            } catch {
+                interconnectOpen = false
+                throw MiWearProtocolError.installFailed("Vòng đã liệt kê BandNotes v\(confirmedApp.versionCode), nhưng ứng dụng chưa phản hồi sau lệnh mở. Chi tiết: \(error.localizedDescription)")
+            }
+        }
         return confirmedApp
     }
 
@@ -647,7 +666,6 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
                 pkt.type == MiWearProtobuf.CommandType.thirdPartyApp && pkt.subtype == 6
             }
             try sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "PhoneAppStatus(1)")
-            interconnectOpen = true
             try await Task.sleep(nanoseconds: 500_000_000)
         } else {
             try sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "PhoneAppStatus(1)")
@@ -669,8 +687,9 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         let pkt = MiWearProtobuf.buildSendInterconnectMessage(ref: ref, payload: payload)
 
         if let expected = expectingCmd {
-            try sendEncryptedProtobuf(pkt, label: "IC:\(object["cmd"] ?? "")")
-            return try await waitForInterconnectJSON(timeoutSeconds: timeoutSeconds) { json in
+            return try await waitForInterconnectJSON(timeoutSeconds: timeoutSeconds, sending: {
+                try self.sendEncryptedProtobuf(pkt, label: "IC:\(object["cmd"] ?? "")")
+            }) { json in
                 (json["cmd"] as? String) == expected
             }
         } else {
@@ -681,6 +700,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
 
     public func waitForInterconnectJSON(
         timeoutSeconds: Double,
+        sending send: (() throws -> Void)? = nil,
         matching predicate: @escaping ([String: Any]) -> Bool
     ) async throws -> [String: Any] {
         let waitID = UUID()
@@ -695,12 +715,21 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
                 continuation: cont,
                 timeoutTask: timeoutTask
             ))
+            do {
+                try send?()
+            } catch {
+                if let idx = interconnectWaiters.firstIndex(where: { $0.id == waitID }) {
+                    interconnectWaiters.remove(at: idx).timeoutTask?.cancel()
+                    cont.resume(throwing: error)
+                }
+            }
         }
     }
 
     private func expireInterconnectWaiter(id: UUID) {
         guard let idx = interconnectWaiters.firstIndex(where: { $0.id == id }) else { return }
         let expired = interconnectWaiters.remove(at: idx)
+        interconnectOpen = false
         expired.continuation.resume(throwing: MiWearProtocolError.timeout("Band QuickApp không phản hồi kịp trên kênh Interconnect."))
     }
 
@@ -1000,7 +1029,8 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             }
             let textPreview = String(data: payload, encoding: .utf8) ?? MiWearCrypto.hexString(payload.prefix(32))
             log("RX Interconnect (20/9) [\(ref.packageName)]: \(textPreview)")
-            if let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+            if ref.packageName == targetAppRef?.packageName,
+               let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
                let idx = interconnectWaiters.firstIndex(where: { $0.predicate(json) }) {
                 let waiter = interconnectWaiters.remove(at: idx)
                 waiter.timeoutTask?.cancel()

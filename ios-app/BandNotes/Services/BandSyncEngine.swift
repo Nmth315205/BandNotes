@@ -64,6 +64,9 @@ public final class BandSyncEngine: ObservableObject {
         ble: MiBandBLEManager
     ) async throws -> String {
         guard !isSyncing else { return "Đang đồng bộ..." }
+        guard !ble.isInstallingRpk else {
+            throw MiWearProtocolError.interconnectFailed("Đang cài BandNotes, hãy đồng bộ sau khi cài hoàn tất.")
+        }
         isSyncing = true
         progress = 0
         statusText = "Đang mở kênh BandNotes..."
