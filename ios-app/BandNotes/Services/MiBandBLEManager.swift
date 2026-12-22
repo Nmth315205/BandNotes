@@ -664,13 +664,12 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         self.targetAppRef = confirmedApp.ref
         log("Đã xác nhận gói \(confirmedApp.name) v\(confirmedApp.versionCode), đang kiểm tra khởi chạy...")
         if confirmedApp.packageName == Self.targetPackageName {
-            defer { endInterconnectSession() }
             installStatusText = "Đang mở BandNotes và chờ phản hồi..."
             do {
                 _ = try await ensureInterconnectReady()
                 _ = try await sendInterconnectJSON(["cmd": "manifest_req"], expectingCmd: "manifest_res", timeoutSeconds: 8.0)
             } catch {
-                interconnectOpen = false
+                endInterconnectSession()
                 throw MiWearProtocolError.installFailed("Vòng đã liệt kê BandNotes v\(confirmedApp.versionCode), nhưng ứng dụng chưa phản hồi sau lệnh mở. Chi tiết: \(error.localizedDescription)")
             }
         }
@@ -1282,4 +1281,3 @@ extension MiBandBLEManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         }
     }
 }
-

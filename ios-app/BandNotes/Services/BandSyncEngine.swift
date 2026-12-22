@@ -74,8 +74,9 @@ public final class BandSyncEngine: ObservableObject {
         isSyncing = true
         progress = 0
         statusText = "Đang mở kênh BandNotes..."
+        var completedSuccessfully = false
         defer {
-            ble.endInterconnectSession()
+            if !completedSuccessfully { ble.endInterconnectSession() }
             isSyncing = false
         }
 
@@ -123,6 +124,7 @@ public final class BandSyncEngine: ObservableObject {
             statusText = msg
             lastSummary = msg
             ble.log(msg)
+            completedSuccessfully = true
             return msg
         }
 
@@ -168,7 +170,7 @@ public final class BandSyncEngine: ObservableObject {
             progress = Double(completedOps) / Double(totalOps)
         }
 
-        _ = try? await ble.sendInterconnectJSON(
+        _ = try await ble.sendInterconnectJSON(
             ["cmd": "sync_complete", "syncedCount": totalOps],
             expectingCmd: "sync_ack",
             timeoutSeconds: 2.0
@@ -179,6 +181,7 @@ public final class BandSyncEngine: ObservableObject {
         statusText = summary
         lastSummary = summary
         ble.log(summary)
+        completedSuccessfully = true
         return summary
     }
 
