@@ -5,6 +5,7 @@ public struct ContentView: View {
     @StateObject private var ble = MiBandBLEManager()
     @StateObject private var syncEngine = BandSyncEngine()
     @State private var didAttemptAutoConnect = false
+    @AppStorage("quickAppCompatibility") private var quickAppCompatibility = true
 
     public init() {}
 
@@ -39,6 +40,8 @@ public struct ContentView: View {
 
     private func attemptAutoConnectAndSync() {
         guard !didAttemptAutoConnect,
+              !ble.isConnecting,
+              !ble.connectionState.isReady,
               repo.bandProfile.autoSyncEnabled,
               let uuid = UUID(uuidString: repo.bandProfile.peripheralID),
               repo.bandProfile.authKeyHex.count == 32 else {
@@ -50,8 +53,10 @@ public struct ContentView: View {
                 try await ble.connect(
                     deviceID: uuid,
                     authKeyHex: repo.bandProfile.authKeyHex,
-                    region: repo.bandProfile.region
+                    region: repo.bandProfile.region,
+                    quickAppCompatibility: quickAppCompatibility
                 )
+                try Task.checkCancellation()
                 if ble.targetAppRef != nil {
                     _ = try await syncEngine.syncNow(notes: repo.notes, ble: ble)
                 }
@@ -65,6 +70,8 @@ public struct ContentView: View {
         Task {
             do {
                 _ = try await syncEngine.syncNow(notes: repo.notes, ble: ble)
+            } catch is CancellationError {
+                syncEngine.statusText = "Đã dừng đồng bộ."
             } catch {
                 syncEngine.statusText = "Lỗi đồng bộ: \(error.localizedDescription)"
                 ble.log("Lỗi đồng bộ: \(error.localizedDescription)")

@@ -219,14 +219,15 @@ public enum MiWearProtobuf {
     public static func buildAuthDeviceInfo(
         phoneModel: String = "iPhone",
         apiLevel: Float = 18.0,
-        region: String = "CN"
+        region: String = "CN",
+        quickAppCompatibility: Bool = false
     ) -> Data {
-        // CRITICAL: device_type MUST be 1 (iOS) and api_level MUST be IEEE 754 float (wireType=5).
+        // CompanionDevice uses 0 for Android and 1 for iOS. Some bands hide QuickApps in iOS mode.
         var w = ProtoWriter()
-        w.writeUInt32(field: 1, value: 1)
-        w.writeFloat(field: 2, value: apiLevel)
+        w.writeUInt32(field: 1, value: quickAppCompatibility ? 0 : 1)
+        w.writeFloat(field: 2, value: quickAppCompatibility ? 35.0 : apiLevel)
         w.writeString(field: 3, value: phoneModel)
-        w.writeUInt32(field: 4, value: 224)
+        w.writeUInt32(field: 4, value: quickAppCompatibility ? UInt32.max : 224)
         w.writeString(field: 5, value: region)
         return w.data
     }
@@ -307,21 +308,21 @@ public enum MiWearProtobuf {
         return w.data
     }
 
-    public static func buildLaunchApp(ref: RpkRef) -> Data {
+    public static func buildLaunchApp(ref: RpkRef, uri: String? = nil) -> Data {
         var w = ProtoWriter()
         w.writeUInt32(field: 1, value: CommandType.thirdPartyApp)
         w.writeUInt32(field: 2, value: 4)
         w.writeMessage(field: 22) { rpk in
             rpk.writeMessage(field: 6) { launch in
                 writeRpkRef(&launch, field: 1, ref: ref)
-                launch.writeString(field: 2, value: ref.packageName)
+                launch.writeString(field: 2, value: uri ?? "hap://app/\(ref.packageName)/")
             }
         }
         return w.data
     }
 
     public static func buildPhoneAppStatus(ref: RpkRef, status: UInt32) -> Data {
-        // status: 1 = connected, 2 = disconnected, 3 = not installed
+        // ThirdpartyApp.SYNC_PHONE_APP_STATUS. 1 connected, 2 disconnected, 3 uninstalled.
         var w = ProtoWriter()
         w.writeUInt32(field: 1, value: CommandType.thirdPartyApp)
         w.writeUInt32(field: 2, value: 7)

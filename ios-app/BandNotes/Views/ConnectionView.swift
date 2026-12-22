@@ -14,6 +14,7 @@ public struct ConnectionView: View {
     @State private var alertMessage: String?
     @State private var exportRpkURL: URL?
     @State private var showShareSheet = false
+    @AppStorage("quickAppCompatibility") private var quickAppCompatibility = true
 
     public init(
         repo: NoteRepository,
@@ -149,6 +150,12 @@ public struct ConnectionView: View {
             }
             .onChange(of: repo.bandProfile.region) { _ in repo.saveProfile() }
 
+            Toggle("Chế độ tương thích QuickApp", isOn: $quickAppCompatibility)
+                .disabled(ble.connectionState.isReady)
+            Text("Khai báo Android companion để hỗ trợ vòng ẩn QuickApp khi dùng iPhone. Thay đổi có hiệu lực khi kết nối lại.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+
             if isScanningAuthKey {
                 HStack(spacing: 10) {
                     ProgressView()
@@ -236,6 +243,7 @@ public struct ConnectionView: View {
                 }
             }
         }
+        .disabled(ble.isConnecting || ble.connectionState.isReady || ble.isInstallingRpk || syncEngine.isSyncing)
     }
 
     private var rpkInstallSection: some View {
@@ -248,7 +256,7 @@ public struct ConnectionView: View {
                 } label: {
                     Label("Cài / Cập nhật BandNotes.rpk tích hợp sẵn", systemImage: "arrow.down.app.fill")
                 }
-                .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || ble.supportsThirdPartyApp == false)
+                .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || syncEngine.isSyncing || ble.supportsThirdPartyApp == false)
 
                 Button {
                     exportBundledRpk(from: bundled)
@@ -262,7 +270,7 @@ public struct ConnectionView: View {
             } label: {
                 Label("Chọn file .rpk từ ứng dụng Tệp...", systemImage: "doc.badge.plus")
             }
-            .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || ble.supportsThirdPartyApp == false)
+            .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || syncEngine.isSyncing || ble.supportsThirdPartyApp == false)
 
             if ble.isInstallingRpk {
                 VStack(alignment: .leading, spacing: 4) {
@@ -291,7 +299,7 @@ public struct ConnectionView: View {
             } label: {
                 Label("Đồng bộ Delta Sync ngay (\(repo.syncEnabledNotes.count) bài)", systemImage: "arrow.triangle.2.circlepath")
             }
-            .disabled(!ble.connectionState.isReady || ble.isProbing || syncEngine.isSyncing)
+            .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isConnecting || ble.isInstallingRpk || syncEngine.isSyncing)
 
             if syncEngine.isSyncing {
                 ProgressView(value: syncEngine.progress)
@@ -409,6 +417,7 @@ public struct ConnectionView: View {
     }
 
     private func connectTo(uuid: UUID, name: String) {
+        guard !ble.isConnecting else { return }
         connectTask?.cancel()
         repo.bandProfile.peripheralID = uuid.uuidString
         repo.bandProfile.deviceName = name
@@ -419,8 +428,10 @@ public struct ConnectionView: View {
                 try await ble.connect(
                     deviceID: uuid,
                     authKeyHex: repo.bandProfile.authKeyHex,
-                    region: repo.bandProfile.region
+                    region: repo.bandProfile.region,
+                    quickAppCompatibility: quickAppCompatibility
                 )
+                try Task.checkCancellation()
                 if repo.bandProfile.autoSyncEnabled && ble.targetAppRef != nil {
                     onTriggerSync()
                 }

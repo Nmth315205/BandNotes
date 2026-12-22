@@ -3,7 +3,8 @@ import Foundation
 @MainActor
 public final class BandSyncEngine: ObservableObject {
     public static let chunkBase64Length = 512
-    public static let chunkDelayNanoseconds: UInt64 = 55_000_000
+    public static let chunkDelayNanoseconds: UInt64 = 20_000_000
+    public static let maximumDocumentBytes = 64 * 1024
 
     @Published public var isSyncing: Bool = false
     @Published public var progress: Double = 0
@@ -64,10 +65,20 @@ public final class BandSyncEngine: ObservableObject {
         ble: MiBandBLEManager
     ) async throws -> String {
         guard !isSyncing else { return "Đang đồng bộ..." }
+        guard ble.connectionState.isReady, !ble.isConnecting, !ble.isProbing else {
+            throw MiWearProtocolError.notConnected
+        }
+        guard !ble.isInstallingRpk else {
+            throw MiWearProtocolError.interconnectFailed("Đang cài BandNotes, hãy đồng bộ sau khi cài hoàn tất.")
+        }
         isSyncing = true
         progress = 0
         statusText = "Đang mở kênh BandNotes..."
-        defer { isSyncing = false }
+        var completedSuccessfully = false
+        defer {
+            if !completedSuccessfully { ble.endInterconnectSession() }
+            isSyncing = false
+        }
 
         _ = try await ble.ensureInterconnectReady(packageName: MiBandBLEManager.targetPackageName)
 
@@ -99,6 +110,12 @@ public final class BandSyncEngine: ObservableObject {
 
         let bandEntries = parseManifestEntries(from: manifestResp)
         let plan = Self.computeDeltaPlan(phoneNotes: notes, bandManifest: bandEntries)
+        if let oversized = plan.toUpload.first(where: {
+            let bytes = bandSupportsBlocks ? $0.bodyJsonData : TextProcessor.encodeLegacyPlainBodyJSON(for: $0)
+            return bytes.count > Self.maximumDocumentBytes
+        }) {
+            throw MiWearProtocolError.interconnectFailed("Bài \(oversized.title) vượt giới hạn 64 KB. Hãy chia bài để giảm bộ nhớ sử dụng trên vòng.")
+        }
 
         if plan.isEmpty {
             progress = 1.0
@@ -107,6 +124,7 @@ public final class BandSyncEngine: ObservableObject {
             statusText = msg
             lastSummary = msg
             ble.log(msg)
+            completedSuccessfully = true
             return msg
         }
 
@@ -152,7 +170,7 @@ public final class BandSyncEngine: ObservableObject {
             progress = Double(completedOps) / Double(totalOps)
         }
 
-        _ = try? await ble.sendInterconnectJSON(
+        _ = try await ble.sendInterconnectJSON(
             ["cmd": "sync_complete", "syncedCount": totalOps],
             expectingCmd: "sync_ack",
             timeoutSeconds: 2.0
@@ -163,6 +181,7 @@ public final class BandSyncEngine: ObservableObject {
         statusText = summary
         lastSummary = summary
         ble.log(summary)
+        completedSuccessfully = true
         return summary
     }
 
@@ -195,28 +214,33 @@ public final class BandSyncEngine: ObservableObject {
         ], expectingCmd: "doc_ready", timeoutSeconds: 3.0)
 
         for (index, piece) in chunks.enumerated() {
-            _ = try await ble.sendInterconnectJSON([
+            let message: [String: Any] = [
                 "cmd": "doc_chunk",
                 "id": item.id,
                 "index": index,
                 "data": piece
-            ], expectingCmd: nil)
+            ]
+            do {
+                _ = try await ble.sendInterconnectJSON(message, expectingCmd: "chunk_ack", matching: {
+                    ($0["id"] as? String) == item.id && ($0["index"] as? Int) == index
+                })
+            } catch {
+                try Task.checkCancellation()
+                _ = try await ble.sendInterconnectJSON(message, expectingCmd: "chunk_ack", matching: {
+                    ($0["id"] as? String) == item.id && ($0["index"] as? Int) == index
+                })
+            }
             try await Task.sleep(nanoseconds: Self.chunkDelayNanoseconds)
         }
 
-        // Register waiter BEFORE sending doc_commit to avoid missing fast watch responses
-        let resultTask = Task {
-            try await ble.waitForInterconnectJSON(timeoutSeconds: 5.0) { json in
-                let cmd = json["cmd"] as? String
-                let id = json["id"] as? String
-                return id == item.id && (cmd == "doc_done" || cmd == "doc_error")
-            }
-        }
-        _ = try await ble.sendInterconnectJSON(
+        let result = try await ble.sendInterconnectJSON(
             ["cmd": "doc_commit", "id": item.id],
-            expectingCmd: nil
-        )
-        let result = try await resultTask.value
+            timeoutSeconds: 8.0,
+            matching: { json in
+                let cmd = json["cmd"] as? String
+                return (json["id"] as? String) == item.id && (cmd == "doc_done" || cmd == "doc_error")
+            }
+        ) ?? [:]
         if (result["cmd"] as? String) == "doc_error" {
             let reason = (result["reason"] as? String) ?? "unknown"
             throw MiWearProtocolError.interconnectFailed("Band lưu bài \(item.title) thất bại: \(reason)")
