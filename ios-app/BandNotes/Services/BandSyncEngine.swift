@@ -73,6 +73,7 @@ public final class BandSyncEngine: ObservableObject {
         defer { isSyncing = false }
 
         _ = try await ble.ensureInterconnectReady(packageName: MiBandBLEManager.targetPackageName)
+        defer { ble.finishQuickAppSession() }
 
         statusText = "Đang đối chiếu danh sách trên Band..."
         let manifestResp: [String: Any]?

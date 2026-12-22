@@ -334,6 +334,18 @@ public enum MiWearProtobuf {
         return w.data
     }
 
+    // Observed RPK session lifecycle: launch (20/4), launched (20/6),
+    // exchange messages (20/8), session end (20/7). This is not a launch ACK.
+    public static func buildEndQuickAppSession(ref: RpkRef) -> Data {
+        buildPhoneAppStatus(ref: ref, status: 1)
+    }
+
+    public static func isQuickAppLaunchConfirmation(_ packet: MiWearParsedPacket, packageName: String) -> Bool {
+        guard packet.type == CommandType.thirdPartyApp, packet.subtype == 6,
+              let ref = parseAppStatusRequest(packet) else { return false }
+        return ref.packageName == packageName && !ref.fingerprint.isEmpty
+    }
+
     public static func buildSendInterconnectMessage(ref: RpkRef, payload: Data) -> Data {
         var w = ProtoWriter()
         w.writeUInt32(field: 1, value: CommandType.thirdPartyApp)

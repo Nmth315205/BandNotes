@@ -60,6 +60,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     @Published public var targetAppRef: RpkRef?
     @Published public var interconnectOpen: Bool = false
     @Published public var runningQuickAppVersion: String?
+    @Published public private(set) var isOpeningQuickApp = false
     @Published public var installProgress: Double = 0
     @Published public var installStatusText: String = ""
     @Published public var isInstallingRpk: Bool = false
@@ -224,10 +225,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     }
 
     public func disconnect() {
-        if let ref = targetAppRef, interconnectOpen, connectionState.isReady {
-            let pkt = MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 2)
-            try? sendEncryptedProtobuf(pkt)
-        }
+        finishQuickAppSession()
         if let p = activePeripheral {
             centralManager.cancelPeripheralConnection(p)
         }
@@ -631,6 +629,11 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         minimumVersion: String? = nil
     ) async throws -> RpkRef {
         guard connectionState.isReady else { throw MiWearProtocolError.notConnected }
+        guard !isOpeningQuickApp else {
+            throw MiWearProtocolError.interconnectFailed("Đang chờ BandNotes mở trên đồng hồ; hãy đợi kiểm tra hoàn tất.")
+        }
+        isOpeningQuickApp = true
+        defer { isOpeningQuickApp = false }
 
         if targetAppRef == nil || targetAppRef?.fingerprint.isEmpty == true || targetAppRef?.packageName != packageName {
             let apps = try await refreshInstalledApps()
@@ -640,7 +643,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             targetAppRef = found.ref
         }
 
-        guard let ref = targetAppRef else {
+        guard var ref = targetAppRef else {
             throw MiWearProtocolError.interconnectFailed("Thiếu RpkRef cho \(packageName).")
         }
 
@@ -648,11 +651,21 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             do {
                 if !interconnectOpen || attempt > 1 {
                     log("Mở QuickApp \(ref.packageName), lần \(attempt)/2...")
-                    try sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: ref), label: "LaunchApp")
-                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                    let launchRef = ref
+                    let launched = try await packetWaiter.wait(
+                        timeoutSeconds: 8.0,
+                        description: "BandNotes xác nhận đã mở (20/6)",
+                        beforeWaiting: {
+                            try self.sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: launchRef), label: "LaunchApp")
+                        },
+                        matching: { MiWearProtobuf.isQuickAppLaunchConfirmation($0, packageName: packageName) }
+                    )
+                    if let currentRef = MiWearProtobuf.parseAppStatusRequest(launched) {
+                        ref = currentRef
+                        targetAppRef = currentRef
+                    }
+                    log("Đã nhận 20/6 của \(ref.packageName); bắt đầu kiểm tra QuickApp.")
                 }
-                try sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "PhoneAppStatus(1)")
-                try await Task.sleep(nanoseconds: 300_000_000)
                 let reply = try await sendInterconnectJSON(["cmd": "ping"], expectingCmd: "pong", timeoutSeconds: 6.0)
                 runningQuickAppVersion = try RpkInstallationVerification.runningVersion(reply, minimumVersion: minimumVersion)
                 interconnectOpen = true
@@ -662,12 +675,20 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
                 runningQuickAppVersion = nil
                 log("Kiểm tra mở QuickApp lần \(attempt) thất bại: \(error.localizedDescription)")
                 if attempt == 2 {
-                    throw MiWearProtocolError.interconnectFailed("Có mục BandNotes trong danh sách nhưng ứng dụng chưa phản hồi sau hai lần mở. Chưa xác nhận chạy được trên firmware này. Hãy chia sẻ nhật ký BLE để kiểm tra.")
+                    throw MiWearProtocolError.interconnectFailed("Chưa xác nhận chạy được BandNotes sau hai lần mở. Chi tiết: \(error.localizedDescription)")
                 }
                 try await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
         return ref
+    }
+
+    public func finishQuickAppSession() {
+        if let ref = targetAppRef, interconnectOpen, connectionState.isReady {
+            try? sendEncryptedProtobuf(MiWearProtobuf.buildEndQuickAppSession(ref: ref), label: "EndQuickAppSession(20/7)")
+        }
+        interconnectOpen = false
+        runningQuickAppVersion = nil
     }
 
     public func sendInterconnectJSON(
@@ -684,8 +705,8 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         if let expected = expectingCmd {
             return try await waitForInterconnectJSON(
                 timeoutSeconds: timeoutSeconds,
-                matching: { ($0["cmd"] as? String) == expected },
-                beforeWaiting: { try self.sendEncryptedProtobuf(pkt, label: "IC:\(object["cmd"] ?? "")") }
+                beforeWaiting: { try self.sendEncryptedProtobuf(pkt, label: "IC:\(object["cmd"] ?? "")") },
+                matching: { ($0["cmd"] as? String) == expected }
             )
         } else {
             try sendEncryptedProtobuf(pkt, label: "IC:\(object["cmd"] ?? "")", logVerbose: false)
@@ -695,8 +716,8 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
 
     public func waitForInterconnectJSON(
         timeoutSeconds: Double,
-        matching predicate: @escaping ([String: Any]) -> Bool,
-        beforeWaiting: (() throws -> Void)? = nil
+        beforeWaiting: (() throws -> Void)? = nil,
+        matching predicate: @escaping ([String: Any]) -> Bool
     ) async throws -> [String: Any] {
         let waitID = UUID()
         return try await withCheckedThrowingContinuation { cont in
@@ -1004,14 +1025,12 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             log("Band báo InstallResult (20/2): pkg=\(res.packageName), status=\(res.status)")
         }
 
-        // Global auto-responder for 20/6 AppStatusRequest so opening app on watch auto-connects channel
+        // 20/6 confirms the app launch. Do not send session end (20/7) here.
         if packet.type == MiWearProtobuf.CommandType.thirdPartyApp && packet.subtype == 6,
            let ref = MiWearProtobuf.parseAppStatusRequest(packet) {
             if ref.packageName == Self.targetPackageName {
                 targetAppRef = ref
-                interconnectOpen = true
-                try? sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "Auto-PhoneAppStatus(1)")
-                log("Band mở \(ref.packageName) → tự động trả 20/7 (connected).")
+                log("Band xác nhận mở \(ref.packageName) (20/6).")
             }
         }
 

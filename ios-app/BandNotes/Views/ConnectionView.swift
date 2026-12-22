@@ -255,7 +255,7 @@ public struct ConnectionView: View {
             } label: {
                 Label("Mở / kiểm tra BandNotes trên đồng hồ", systemImage: "play.circle")
             }
-            .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || syncEngine.isSyncing)
+            .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || ble.isOpeningQuickApp || syncEngine.isSyncing)
 
             if let bundled = bundledRpkURL {
                 Button {
@@ -265,7 +265,7 @@ public struct ConnectionView: View {
                 } label: {
                     Label("Cài / Cập nhật BandNotes.rpk tích hợp sẵn", systemImage: "arrow.down.app.fill")
                 }
-                .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || ble.supportsThirdPartyApp == false)
+                .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || ble.isOpeningQuickApp || ble.supportsThirdPartyApp == false)
 
                 Button {
                     exportBundledRpk(from: bundled)
@@ -279,7 +279,7 @@ public struct ConnectionView: View {
             } label: {
                 Label("Chọn file .rpk từ ứng dụng Tệp...", systemImage: "doc.badge.plus")
             }
-            .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || ble.supportsThirdPartyApp == false)
+            .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || ble.isOpeningQuickApp || ble.supportsThirdPartyApp == false)
 
             if ble.isInstallingRpk {
                 VStack(alignment: .leading, spacing: 4) {
@@ -321,7 +321,7 @@ public struct ConnectionView: View {
 
     private var logsSection: some View {
         Section("Nhật ký kỹ thuật BLE") {
-            ShareLink(item: "BandNotes iOS 1.1.1 — Band 9 compatibility\nModel: \(ble.deviceInfo?.model ?? ble.connectedPeripheralName)\nFirmware: \(ble.deviceInfo?.firmware ?? "?")\n" + ble.logs.reversed().joined(separator: "\n")) {
+            ShareLink(item: "BandNotes iOS 1.1.3 — Band 9 compatibility\nModel: \(ble.deviceInfo?.model ?? ble.connectedPeripheralName)\nFirmware: \(ble.deviceInfo?.firmware ?? "?")\n" + ble.logs.reversed().joined(separator: "\n")) {
                 Label("Chia sẻ nhật ký", systemImage: "square.and.arrow.up")
             }
             if ble.logs.isEmpty {
