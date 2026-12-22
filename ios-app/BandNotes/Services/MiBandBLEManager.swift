@@ -311,7 +311,11 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         handshakeGate.expectNotifications(ids: notifyIDs)
         for ch in notifyCharacteristics {
             rxCodecs[ch.uuid.uuidString] = MiWearFrameCodec()
-            peripheral.setNotifyValue(true, for: ch)
+            if ch.isNotifying {
+                handshakeGate.markNotificationReady(id: ch.uuid.uuidString)
+            } else {
+                peripheral.setNotifyValue(true, for: ch)
+            }
         }
         log("Đợi xác nhận CCCD cho \(notifyIDs.joined(separator: ", "))...")
         try await handshakeGate.waitForAllNotifications(timeoutSeconds: 6.0)
@@ -1278,3 +1282,4 @@ extension MiBandBLEManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         }
     }
 }
+
