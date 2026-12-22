@@ -1,6 +1,19 @@
 import Foundation
 
 enum RpkInstallationVerification {
+    static func runningVersion(_ response: [String: Any]?, minimumVersion: String? = nil) throws -> String {
+        guard response?["cmd"] as? String == "pong",
+              let version = response?["version"] as? String,
+              !version.isEmpty else {
+            throw MiWearProtocolError.installFailed("Đồng hồ chưa phản hồi kiểm tra chạy BandNotes. Chưa xác nhận ứng dụng mở được.")
+        }
+        if let minimumVersion = minimumVersion,
+           version.compare(minimumVersion, options: .numeric) == .orderedAscending {
+            throw MiWearProtocolError.installFailed("Đồng hồ đang chạy BandNotes v\(version), chưa phải bản mới v\(minimumVersion).")
+        }
+        return version
+    }
+
     static func confirm(
         packageName: String,
         minimumVersion: UInt32,

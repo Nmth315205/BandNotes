@@ -59,6 +59,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     @Published public var installedApps: [RpkAppInfo] = []
     @Published public var targetAppRef: RpkRef?
     @Published public var interconnectOpen: Bool = false
+    @Published public var runningQuickAppVersion: String?
     @Published public var installProgress: Double = 0
     @Published public var installStatusText: String = ""
     @Published public var isInstallingRpk: Bool = false
@@ -259,6 +260,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         writeCharacteristic = nil
         notifyCharacteristics.removeAll()
         interconnectOpen = false
+        runningQuickAppVersion = nil
         targetAppRef = nil
         deviceInfo = nil
     }
@@ -521,6 +523,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         isInstallingRpk = true
         targetAppRef = nil
         interconnectOpen = false
+        runningQuickAppVersion = nil
         installProgress = 0
         installStatusText = "Đang chuẩn bị cài đặt .rpk (\(data.count / 1024) KB)..."
         lastRPKInstallResult = nil
@@ -615,17 +618,18 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         )
 
         self.targetAppRef = confirmedApp.ref
-        log("Cài đặt THÀNH CÔNG \(confirmedApp.name) v\(confirmedApp.versionCode)!")
-
-        try? sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: confirmedApp.ref), label: "LaunchApp")
-        try? sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: confirmedApp.ref, status: 1), label: "PhoneAppStatus(1)")
-        // Sending launch/status commands does not confirm an Interconnect handshake.
-        // Leave it closed until the normal connection flow receives a response.
+        log("Đã xác nhận mục cài đặt; đang mở và kiểm tra phản hồi QuickApp...")
+        installStatusText = "Đang mở và kiểm tra BandNotes trên đồng hồ..."
+        _ = try await ensureInterconnectReady(minimumVersion: meta.versionName)
+        log("QuickApp đã phản hồi pong v\(runningQuickAppVersion ?? "?").")
         return confirmedApp
     }
 
     // MARK: - Interconnect Channel (20/4, 20/6, 20/7, 20/8, 20/9)
-    public func ensureInterconnectReady(packageName: String = MiBandBLEManager.targetPackageName) async throws -> RpkRef {
+    public func ensureInterconnectReady(
+        packageName: String = MiBandBLEManager.targetPackageName,
+        minimumVersion: String? = nil
+    ) async throws -> RpkRef {
         guard connectionState.isReady else { throw MiWearProtocolError.notConnected }
 
         if targetAppRef == nil || targetAppRef?.fingerprint.isEmpty == true || targetAppRef?.packageName != packageName {
@@ -640,20 +644,29 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             throw MiWearProtocolError.interconnectFailed("Thiếu RpkRef cho \(packageName).")
         }
 
-        if !interconnectOpen {
-            log("Mở QuickApp \(ref.packageName) (20/4) & bắt tay Interconnect (20/7)...")
-            try sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: ref), label: "LaunchApp")
-            _ = try? await packetWaiter.wait(timeoutSeconds: 2.5, description: "AppStatusRequest (20/6)") { pkt in
-                pkt.type == MiWearProtobuf.CommandType.thirdPartyApp && pkt.subtype == 6
+        for attempt in 1...2 {
+            do {
+                if !interconnectOpen || attempt > 1 {
+                    log("Mở QuickApp \(ref.packageName), lần \(attempt)/2...")
+                    try sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: ref), label: "LaunchApp")
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+                try sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "PhoneAppStatus(1)")
+                try await Task.sleep(nanoseconds: 300_000_000)
+                let reply = try await sendInterconnectJSON(["cmd": "ping"], expectingCmd: "pong", timeoutSeconds: 6.0)
+                runningQuickAppVersion = try RpkInstallationVerification.runningVersion(reply, minimumVersion: minimumVersion)
+                interconnectOpen = true
+                return ref
+            } catch {
+                interconnectOpen = false
+                runningQuickAppVersion = nil
+                log("Kiểm tra mở QuickApp lần \(attempt) thất bại: \(error.localizedDescription)")
+                if attempt == 2 {
+                    throw MiWearProtocolError.interconnectFailed("Có mục BandNotes trong danh sách nhưng ứng dụng chưa phản hồi sau hai lần mở. Chưa xác nhận chạy được trên firmware này. Hãy chia sẻ nhật ký BLE để kiểm tra.")
+                }
+                try await Task.sleep(nanoseconds: 1_000_000_000)
             }
-            try sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "PhoneAppStatus(1)")
-            interconnectOpen = true
-            try await Task.sleep(nanoseconds: 500_000_000)
-        } else {
-            try sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "PhoneAppStatus(1)")
-            try await Task.sleep(nanoseconds: 120_000_000)
         }
-
         return ref
     }
 
@@ -669,10 +682,11 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         let pkt = MiWearProtobuf.buildSendInterconnectMessage(ref: ref, payload: payload)
 
         if let expected = expectingCmd {
-            try sendEncryptedProtobuf(pkt, label: "IC:\(object["cmd"] ?? "")")
-            return try await waitForInterconnectJSON(timeoutSeconds: timeoutSeconds) { json in
-                (json["cmd"] as? String) == expected
-            }
+            return try await waitForInterconnectJSON(
+                timeoutSeconds: timeoutSeconds,
+                matching: { ($0["cmd"] as? String) == expected },
+                beforeWaiting: { try self.sendEncryptedProtobuf(pkt, label: "IC:\(object["cmd"] ?? "")") }
+            )
         } else {
             try sendEncryptedProtobuf(pkt, label: "IC:\(object["cmd"] ?? "")", logVerbose: false)
             return nil
@@ -681,7 +695,8 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
 
     public func waitForInterconnectJSON(
         timeoutSeconds: Double,
-        matching predicate: @escaping ([String: Any]) -> Bool
+        matching predicate: @escaping ([String: Any]) -> Bool,
+        beforeWaiting: (() throws -> Void)? = nil
     ) async throws -> [String: Any] {
         let waitID = UUID()
         return try await withCheckedThrowingContinuation { cont in
@@ -695,6 +710,15 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
                 continuation: cont,
                 timeoutTask: timeoutTask
             ))
+            do {
+                try beforeWaiting?()
+            } catch {
+                if let idx = interconnectWaiters.firstIndex(where: { $0.id == waitID }) {
+                    interconnectWaiters.remove(at: idx)
+                    timeoutTask.cancel()
+                    cont.resume(throwing: error)
+                }
+            }
         }
     }
 
@@ -1000,7 +1024,8 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             }
             let textPreview = String(data: payload, encoding: .utf8) ?? MiWearCrypto.hexString(payload.prefix(32))
             log("RX Interconnect (20/9) [\(ref.packageName)]: \(textPreview)")
-            if let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+            if ref.packageName == Self.targetPackageName,
+               let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
                let idx = interconnectWaiters.firstIndex(where: { $0.predicate(json) }) {
                 let waiter = interconnectWaiters.remove(at: idx)
                 waiter.timeoutTask?.cancel()

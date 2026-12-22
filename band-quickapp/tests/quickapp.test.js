@@ -1,5 +1,44 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { attachConnectionHandlers } from '../src/common/connectionCore.js'
+import { legacyReaderBlocks } from '../src/common/legacyReader.js'
+
+test('receive callbacks survive missing or throwing legacy readiness API', () => {
+  for (const conn of [{}, { getReadyState() { throw new Error('not ready') } }]) {
+    let message
+    attachConnectionHandlers(conn, { onmessage: value => { message = value } }, () => {})
+    conn.onmessage('ping')
+    assert.equal(message, 'ping')
+  }
+})
+
+test('receive callbacks are installed before synchronous readiness callback', () => {
+  let message
+  const conn = {
+    getReadyState({ success }) {
+      this.onmessage('early ping')
+      success({ status: 1 })
+    }
+  }
+  let state
+  attachConnectionHandlers(conn, { onmessage: value => { message = value } }, value => { state = value.status })
+  assert.equal(message, 'early ping')
+  assert.equal(state, 1)
+})
+
+test('API 1 table fallback preserves Vietnamese headers and uneven row values', () => {
+  const heading = { t: 'h1', x: 'Ghi chú' }
+  const blocks = legacyReaderBlocks([heading, {
+    t: 'table', hc: [{ txt: 'Tên' }, { txt: 'Số' }],
+    rc: [{ cells: [{ txt: 'Việt' }, { txt: '2' }] }, { cells: [{ txt: 'Khác' }, { txt: '3' }, { txt: 'Thêm' }] }]
+  }])
+  assert.equal(blocks[0], heading)
+  assert.equal(blocks[1].x, 'Tên | Số')
+  assert.equal(blocks[2].x, 'Tên: Việt\nSố: 2')
+  assert.equal(blocks[3].x, 'Tên: Khác\nSố: 3\nThêm')
+  assert.ok(blocks.every(block => block.t !== 'table'))
+  assert.deepEqual(legacyReaderBlocks([]), [])
+})
 import {
   decodeBase64ToUint8Array,
   decodeBase64ToUtf8

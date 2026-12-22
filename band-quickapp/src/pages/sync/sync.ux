@@ -106,62 +106,62 @@ export default {
 
 <style>
 .root {
-  width: 212px;
-  height: 520px;
+  width: 192px;
+  height: 490px;
   background-color: #000000;
   flex-direction: column;
-  padding-top: 34px;
-  padding-bottom: 28px;
-  padding-left: 12px;
-  padding-right: 12px;
+  padding-top: 31px;
+  padding-bottom: 25px;
+  padding-left: 11px;
+  padding-right: 11px;
 }
 
 .header {
   flex-direction: row;
   align-items: center;
-  margin-bottom: 14px;
+  margin-bottom: 13px;
 }
 
 .back-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 16px;
+  width: 29px;
+  height: 29px;
+  border-radius: 14px;
   background-color: #18181b;
   justify-content: center;
   align-items: center;
-  margin-right: 10px;
+  margin-right: 9px;
 }
 
 .back-icon {
   color: #ffffff;
-  font-size: 22px;
+  font-size: 20px;
 }
 
 .title {
   color: #ffffff;
-  font-size: 20px;
+  font-size: 18px;
   font-weight: bold;
 }
 
 .status-card {
   background-color: #141418;
-  border-radius: 16px;
-  padding: 12px;
+  border-radius: 14px;
+  padding: 11px;
   flex-direction: column;
-  margin-bottom: 12px;
+  margin-bottom: 11px;
 }
 
 .status-row {
   flex-direction: row;
   align-items: center;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
 
 .dot {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   border-radius: 5px;
-  margin-right: 8px;
+  margin-right: 7px;
 }
 
 .dot-on {
@@ -174,53 +174,53 @@ export default {
 
 .status-text {
   color: #ffffff;
-  font-size: 16px;
+  font-size: 14px;
   font-weight: bold;
 }
 
 .event-text {
   color: #a1a1aa;
-  font-size: 14px;
+  font-size: 13px;
   lines: 2;
   text-overflow: ellipsis;
 }
 
 .progress-text {
   color: #38bdf8;
-  font-size: 14px;
+  font-size: 13px;
   margin-top: 4px;
 }
 
 .stats-card {
   background-color: #141418;
-  border-radius: 16px;
-  padding: 12px;
+  border-radius: 14px;
+  padding: 11px;
   flex-direction: column;
-  margin-bottom: 14px;
+  margin-bottom: 13px;
 }
 
 .stat-row {
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 8px;
+  margin-bottom: 7px;
 }
 
 .stat-label {
   color: #a1a1aa;
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .stat-val {
   color: #f4f4f5;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: bold;
 }
 
 .hint {
   color: #71717a;
-  font-size: 13px;
+  font-size: 12px;
   text-align: center;
-  line-height: 18px;
+  line-height: 16px;
 }
 </style>

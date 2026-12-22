@@ -117,7 +117,10 @@ public struct ConnectionView: View {
                 .foregroundColor(supports ? .green : .orange)
             }
             if let ref = ble.targetAppRef {
-                LabeledContent("BandNotes trên đồng hồ", value: "Đã cài (\(ref.packageName))")
+                LabeledContent("Mục ứng dụng", value: ref.packageName)
+            }
+            if let version = ble.runningQuickAppVersion {
+                LabeledContent("Đã phản hồi kiểm tra chạy", value: "v\(version)")
             }
         }
     }
@@ -240,6 +243,20 @@ public struct ConnectionView: View {
 
     private var rpkInstallSection: some View {
         Section {
+            Button {
+                Task {
+                    do {
+                        _ = try await ble.ensureInterconnectReady()
+                        alertMessage = "BandNotes v\(ble.runningQuickAppVersion ?? "?") đã phản hồi từ đồng hồ."
+                    } catch {
+                        alertMessage = error.localizedDescription
+                    }
+                }
+            } label: {
+                Label("Mở / kiểm tra BandNotes trên đồng hồ", systemImage: "play.circle")
+            }
+            .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || syncEngine.isSyncing)
+
             if let bundled = bundledRpkURL {
                 Button {
                     if let data = try? Data(contentsOf: bundled) {
@@ -304,6 +321,9 @@ public struct ConnectionView: View {
 
     private var logsSection: some View {
         Section("Nhật ký kỹ thuật BLE") {
+            ShareLink(item: "BandNotes iOS 1.1.1 — Band 9 compatibility\nModel: \(ble.deviceInfo?.model ?? ble.connectedPeripheralName)\nFirmware: \(ble.deviceInfo?.firmware ?? "?")\n" + ble.logs.reversed().joined(separator: "\n")) {
+                Label("Chia sẻ nhật ký", systemImage: "square.and.arrow.up")
+            }
             if ble.logs.isEmpty {
                 Text("Chưa có nhật ký.")
                     .font(.caption)
@@ -436,7 +456,7 @@ public struct ConnectionView: View {
         Task {
             do {
                 let app = try await ble.installRpk(data: data)
-                alertMessage = "Đồng hồ đã xác nhận có \(app.name) v\(app.versionCode) trong danh sách ứng dụng. Hãy mở BandNotes trên đồng hồ rồi đồng bộ. Việc hiển thị biểu tượng và chạy ứng dụng chưa được kiểm chứng tự động."
+                alertMessage = "Đã kiểm tra \(app.name) v\(ble.runningQuickAppVersion ?? "?") đang chạy và phản hồi trên đồng hồ. Bạn có thể đồng bộ ghi chú."
             } catch {
                 alertMessage = error.localizedDescription
             }

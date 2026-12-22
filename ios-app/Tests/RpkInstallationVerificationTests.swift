@@ -2,6 +2,22 @@ import XCTest
 @testable import BandNotes
 
 final class RpkInstallationVerificationTests: XCTestCase {
+    func testApplicationMustReplyPongWithVersion() {
+        let invalidReplies: [[String: Any]?] = [nil, ["cmd": "manifest_res", "version": "1.1.1"], ["cmd": "pong"], ["cmd": "pong", "version": ""]]
+        for reply in invalidReplies {
+            XCTAssertThrowsError(try RpkInstallationVerification.runningVersion(reply))
+        }
+    }
+
+    func testOldRunningAppDoesNotConfirmNewInstallation() throws {
+        XCTAssertThrowsError(try RpkInstallationVerification.runningVersion(
+            ["cmd": "pong", "version": "1.1.0"], minimumVersion: "1.1.1"))
+        XCTAssertEqual(try RpkInstallationVerification.runningVersion(
+            ["cmd": "pong", "version": "1.1.1"], minimumVersion: "1.1.1"), "1.1.1")
+        XCTAssertEqual(try RpkInstallationVerification.runningVersion(
+            ["cmd": "pong", "version": "1.1.10"], minimumVersion: "1.1.2"), "1.1.10")
+    }
+
     private let packageName = "com.band11.notes"
 
     private func app(version: UInt32 = 5, fingerprint: Data = Data([1])) -> RpkAppInfo {

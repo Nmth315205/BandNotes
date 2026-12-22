@@ -1,7 +1,8 @@
 import interconnect from '@system.interconnect'
 import vibrator from '@system.vibrator'
 import { decodeBase64ToUint8Array, utf8BytesToString } from './base64'
-import { buildManifestItems, computeStorageStats } from './storeCore'
+import { buildManifestItems } from './storeCore'
+import { attachConnectionHandlers } from './connectionCore'
 import {
   loadIndex,
   saveNoteDocument,
@@ -11,7 +12,7 @@ import {
   saveSyncStatus
 } from './noteStore'
 
-const APP_VERSION = '1.1.0'
+const APP_VERSION = '1.1.1'
 const _root = typeof globalThis !== 'undefined' ? globalThis : {}
 const _shared = _root.__bandnotesBridgeState || (_root.__bandnotesBridgeState = {
   conn: null,
@@ -79,15 +80,10 @@ function handleMessage(rawData) {
   const cmd = msg.cmd
 
   if (cmd === 'ping') {
-    loadIndex().then(index => {
-      const stats = computeStorageStats(index)
+    // A runtime health check must not depend on storage being available.
+    sendReply({ cmd: 'pong', version: APP_VERSION, profile: 'band9-api1' })
+    loadIndex().then(() => {
       saveSyncStatus({ connected: true, lastEvent: 'Đã kết nối iPhone' })
-      sendReply({
-        cmd: 'pong',
-        version: APP_VERSION,
-        count: stats.count,
-        totalBytes: stats.totalBytes
-      })
       emitChange('status', { connected: true })
     })
     return
@@ -250,30 +246,29 @@ export function initInterconnect() {
       _shared.conn = interconnect.instance()
     }
     const conn = _shared.conn
-    conn.getReadyState({
-      success: data => {
-        const isOpen = !!(data && data.status === 1)
-        saveSyncStatus({ connected: isOpen })
-        emitChange('status', { connected: isOpen })
-      }
-    })
-    conn.onopen = () => {
+    const handlers = {}
+    handlers.onopen = () => {
       saveSyncStatus({ connected: true, lastEvent: 'Đã kết nối iPhone' })
       emitChange('status', { connected: true })
     }
-    conn.onclose = () => {
+    handlers.onclose = () => {
       _shared.uploadSession = null
       saveSyncStatus({ connected: false, lastEvent: 'Đã ngắt kết nối' })
       emitChange('status', { connected: false })
     }
-    conn.onerror = () => {
+    handlers.onerror = () => {
       _shared.uploadSession = null
       saveSyncStatus({ connected: false, lastEvent: 'Lỗi kết nối BLE' })
       emitChange('status', { connected: false })
     }
-    conn.onmessage = evt => {
+    handlers.onmessage = evt => {
       handleMessage(evt && evt.data !== undefined ? evt.data : evt)
     }
+    attachConnectionHandlers(conn, handlers, data => {
+      const isOpen = !!(data && data.status === 1)
+      saveSyncStatus({ connected: isOpen })
+      emitChange('status', { connected: isOpen })
+    })
   } catch (e) {
     // Allow graceful fallback if simulator lacks interconnect.
   }
