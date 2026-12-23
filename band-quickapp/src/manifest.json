@@ -1,11 +1,11 @@
 {
   "package": "com.band11.notes",
   "name": "BandNotes",
-  "versionName": "1.1.3",
-  "versionCode": 8,
+  "versionName": "1.1.4",
+  "versionCode": 9,
   "minPlatformVersion": 1000,
   "minAPILevel": 1,
-  "icon": "/common/logo.png",
+  "icon": "/common/bandnotes-launcher-v9.png",
   "deviceTypeList": [
     "watch"
   ],

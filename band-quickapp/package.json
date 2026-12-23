@@ -9,6 +9,6 @@
     "test": "node --test tests/quickapp.test.js"
   },
   "devDependencies": {
-    "aiot-toolkit": "^2.0.5"
+    "aiot-toolkit": "2.0.5"
   }
 }

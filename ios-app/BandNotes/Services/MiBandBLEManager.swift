@@ -70,6 +70,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     private var connectOperation: Task<Void, Error>?
     private var connectOperationDeviceID: UUID?
     private var sessionGeneration = UUID()
+    private var launcherMenuCheckedGeneration: UUID?
     var isSynchronizingNotes = false
     private var writeCharacteristic: CBCharacteristic?
     private var notifyCharacteristics: [CBCharacteristic] = []
@@ -727,6 +728,55 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             try sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: confirmedApp.ref), label: "LaunchApp")
         }
         return confirmedApp
+    }
+
+    // Menu configuration is independent of successful install/launch/sync.
+    // Failure here must not turn a completed note sync into a sync failure.
+    func repairBandNotesLauncherIfAvailable() async {
+        guard connectionState.isReady, launcherMenuCheckedGeneration != sessionGeneration else { return }
+        let generation = sessionGeneration
+        launcherMenuCheckedGeneration = generation
+        func readMenu() async throws -> MiWearLauncherMenu {
+            let packet = try await packetWaiter.wait(timeoutSeconds: 3, description: "Menu ứng dụng (2/29)", sending: {
+                try self.sendEncryptedProtobuf(MiWearProtobuf.buildGetLauncherMenu(), label: "GetLauncherMenu")
+            }) { $0.type == 2 && $0.subtype == 29 }
+            guard let menu = MiWearLauncherMenu.parse(packet) else {
+                throw MiWearProtocolError.interconnectFailed("Firmware chưa trả danh sách menu hợp lệ.")
+            }
+            return menu
+        }
+        do {
+            let menu = try await readMenu()
+            guard generation == sessionGeneration else { return }
+            let description = menu.items.map { "\($0.code)=\($0.name)[ẩn:\($0.hidden ? 1 : 0),khác:\($0.inMore ? 1 : 0)]" }.joined(separator: "; ")
+            log("MENU Band: \(description)")
+            guard let target = menu.matchingApp(packageName: Self.targetPackageName, name: "BandNotes") else {
+                log("MENU: firmware chưa công bố mục BandNotes. Đã cài và đồng bộ, chưa xác nhận được lối mở từ menu vòng.")
+                return
+            }
+            guard let update = menu.makingVisible(packageName: Self.targetPackageName, name: "BandNotes") else {
+                log("MENU: BandNotes đã được đánh dấu hiển thị hoặc chưa có cấu hình sửa rõ ràng (id=\(target.code)).")
+                return
+            }
+            let response = try await packetWaiter.wait(timeoutSeconds: 3, description: "Lưu menu BandNotes (2/30)", sending: {
+                try self.sendEncryptedProtobuf(update, label: "ShowBandNotesInMenu")
+            }) { $0.type == 2 && $0.subtype == 30 }
+            guard response.status == nil || response.status == 0 else {
+                throw MiWearProtocolError.interconnectFailed("Vòng chưa chấp nhận thay đổi hiển thị BandNotes.")
+            }
+            let verified = try await readMenu()
+            guard generation == sessionGeneration,
+                  let item = verified.matchingApp(packageName: Self.targetPackageName, name: "BandNotes"),
+                  !item.hidden, !item.inMore else {
+                log("MENU: đã gửi thay đổi nhưng chưa xác nhận được mục hiển thị.")
+                return
+            }
+            log("MENU: đã xác nhận BandNotes được bật trong menu vòng.")
+        } catch is CancellationError {
+            return
+        } catch {
+            log("MENU: chưa xác nhận hiển thị BandNotes: \(error.localizedDescription)")
+        }
     }
 
     // MARK: - Interconnect Channel (20/4, 20/6, 20/7, 20/8, 20/9)

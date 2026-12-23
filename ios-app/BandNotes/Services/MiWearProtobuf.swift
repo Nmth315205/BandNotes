@@ -583,3 +583,127 @@ public enum MiWearProtobuf {
         return RpkRef(packageName: pkg, fingerprint: fp)
     }
 }
+
+
+// Launcher visibility is a separate system setting from the installed-RPK list.
+// Wire fields follow the existing Xiaomi ordered-app-list protocol (2/29, 2/30).
+public struct MiWearLauncherMenu {
+    public struct Item {
+        public let code: String
+        public let name: String
+        public let hidden: Bool
+        public let inMore: Bool
+        public let isSettings: Bool
+        fileprivate let raw: Data
+    }
+    public let items: [Item]
+    private let rawList: Data
+
+    public static func parse(_ packet: MiWearParsedPacket) -> MiWearLauncherMenu? {
+        guard packet.type == 2, packet.subtype == 29, packet.status == nil || packet.status == 0,
+              let system = packet.firstBytes(field: 4),
+              let systemFields = ProtoReader.parse(system),
+              let list = systemFields.first(where: { $0.number == 10 })?.bytes,
+              let fields = rawFields(list) else { return nil }
+        var items: [Item] = []
+        for field in fields where field.number == 1 {
+            guard field.wireType == 2, let body = field.bytes,
+                  let values = ProtoReader.parse(body) else { return nil }
+            func string(_ number: Int) -> String {
+                values.last(where: { $0.number == number })?.bytes.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            }
+            func flag(_ number: Int) -> Bool {
+                (values.last(where: { $0.number == number })?.varint ?? 0) != 0
+            }
+            items.append(Item(code: string(1), name: string(2), hidden: flag(3), inMore: flag(6), isSettings: flag(4), raw: body))
+        }
+        return MiWearLauncherMenu(items: items, rawList: list)
+    }
+
+    public func matchingApp(packageName: String, name: String) -> Item? {
+        let matches = items.filter {
+            !$0.isSettings && ($0.code == packageName || $0.name.caseInsensitiveCompare(name) == .orderedSame)
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    public func makingVisible(packageName: String, name: String) -> Data? {
+        guard let target = matchingApp(packageName: packageName, name: name),
+              !target.code.isEmpty, target.hidden || target.inMore,
+              let fields = Self.rawFields(rawList) else { return nil }
+        // Duplicate IDs are ambiguous. Preserve the device's list without writing.
+        guard items.filter({ $0.code == target.code }).count == 1 else { return nil }
+        var list = Data()
+        for field in fields {
+            if field.number == 1, field.bytes == target.raw {
+                guard let itemFields = Self.rawFields(target.raw) else { return nil }
+                var body = Data()
+                for itemField in itemFields {
+                    if itemField.number == 3 || itemField.number == 6 {
+                        guard itemField.wireType == 0 else { return nil }
+                        var value = ProtoWriter()
+                        value.writeUInt32(field: itemField.number, value: 0)
+                        body.append(value.data)
+                    } else {
+                        body.append(itemField.raw)
+                    }
+                }
+                var item = ProtoWriter()
+                item.writeBytes(field: 1, value: body)
+                list.append(item.data)
+            } else {
+                list.append(field.raw)
+            }
+        }
+        var command = ProtoWriter()
+        command.writeUInt32(field: 1, value: 2)
+        command.writeUInt32(field: 2, value: 30)
+        command.writeMessage(field: 4) { $0.writeBytes(field: 10, value: list) }
+        return command.data
+    }
+
+    // Keep every unrelated item and unknown field byte-for-byte unchanged.
+    private static func rawFields(_ data: Data) -> [(number: Int, wireType: Int, raw: Data, bytes: Data?)]? {
+        guard let parsed = ProtoReader.parse(data) else { return nil }
+        let bytes = [UInt8](data)
+        var offset = 0
+        func skipVarint() -> UInt64? {
+            var value: UInt64 = 0
+            var shift: UInt64 = 0
+            while offset < bytes.count && shift < 64 {
+                let byte = bytes[offset]
+                offset += 1
+                value |= UInt64(byte & 0x7f) << shift
+                if byte & 0x80 == 0 { return value }
+                shift += 7
+            }
+            return nil
+        }
+        var result: [(number: Int, wireType: Int, raw: Data, bytes: Data?)] = []
+        for field in parsed {
+            let start = offset
+            guard skipVarint() != nil else { return nil }
+            switch field.wireType {
+            case 0: guard skipVarint() != nil else { return nil }
+            case 1: offset += 8
+            case 2:
+                guard let count = skipVarint(), count <= UInt64(bytes.count - offset) else { return nil }
+                offset += Int(count)
+            case 5: offset += 4
+            default: return nil
+            }
+            guard offset <= bytes.count else { return nil }
+            result.append((field.number, field.wireType, Data(bytes[start..<offset]), field.bytes))
+        }
+        return result
+    }
+}
+
+public extension MiWearProtobuf {
+    static func buildGetLauncherMenu() -> Data {
+        var command = ProtoWriter()
+        command.writeUInt32(field: 1, value: 2)
+        command.writeUInt32(field: 2, value: 29)
+        return command.data
+    }
+}

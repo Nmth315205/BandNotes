@@ -369,3 +369,107 @@ final class MiWearProtocolTests: XCTestCase {
         XCTAssertTrue(immediate)
     }
 }
+
+
+final class LauncherMenuTests: XCTestCase {
+    private func item(_ code: String, _ name: String, hidden: Bool = false, more: Bool = false, settings: Bool = false) -> Data {
+        var value = ProtoWriter()
+        value.writeString(field: 1, value: code)
+        value.writeString(field: 2, value: name)
+        value.writeUInt32(field: 3, value: hidden ? 1 : 0)
+        value.writeUInt32(field: 4, value: settings ? 1 : 0)
+        value.writeUInt32(field: 6, value: more ? 1 : 0)
+        value.writeBytes(field: 27, value: Data([0, 255, 12]))
+        return value.data
+    }
+
+    private func packet(_ items: [Data]) throws -> MiWearParsedPacket {
+        var command = ProtoWriter()
+        command.writeUInt32(field: 1, value: 2)
+        command.writeUInt32(field: 2, value: 29)
+        command.writeMessage(field: 4) { system in
+            system.writeMessage(field: 10) { list in
+                for item in items { list.writeBytes(field: 1, value: item) }
+                list.writeBytes(field: 33, value: Data([5, 4, 3, 2, 1]))
+            }
+        }
+        return try XCTUnwrap(MiWearProtobuf.parsePacket(command.data))
+    }
+
+    private func listFields(_ packet: MiWearParsedPacket) throws -> [ProtoField] {
+        let system = try XCTUnwrap(ProtoReader.parse(try XCTUnwrap(packet.firstBytes(field: 4))))
+        return try XCTUnwrap(ProtoReader.parse(try XCTUnwrap(system.first(where: { $0.number == 10 })?.bytes)))
+    }
+
+    private func menuAfterUpdate(_ data: Data) throws -> MiWearLauncherMenu {
+        let sent = try XCTUnwrap(MiWearProtobuf.parsePacket(data))
+        XCTAssertEqual(sent.type, 2)
+        XCTAssertEqual(sent.subtype, 30)
+        var reply = ProtoWriter()
+        reply.writeUInt32(field: 1, value: 2)
+        reply.writeUInt32(field: 2, value: 29)
+        reply.writeBytes(field: 4, value: try XCTUnwrap(sent.firstBytes(field: 4)))
+        return try XCTUnwrap(MiWearLauncherMenu.parse(try XCTUnwrap(MiWearProtobuf.parsePacket(reply.data))))
+    }
+
+    func testReadMenuUsesSystemOrderedListCommand() throws {
+        let command = try XCTUnwrap(MiWearProtobuf.parsePacket(MiWearProtobuf.buildGetLauncherMenu()))
+        XCTAssertEqual(command.type, 2)
+        XCTAssertEqual(command.subtype, 29)
+    }
+
+    func testOnlyHiddenBandNotesChangesAndOtherEntriesRemainByteExact() throws {
+        let original = try packet([
+            item("settings", "Cài đặt", settings: true),
+            item("app-57", "BandNotes", hidden: true, more: true),
+            item("timer", "Hẹn giờ", hidden: true)
+        ])
+        let menu = try XCTUnwrap(MiWearLauncherMenu.parse(original))
+        let update = try XCTUnwrap(menu.makingVisible(packageName: "com.band11.notes", name: "BandNotes"))
+        let changed = try menuAfterUpdate(update)
+        let target = try XCTUnwrap(changed.matchingApp(packageName: "com.band11.notes", name: "BandNotes"))
+        XCTAssertFalse(target.hidden)
+        XCTAssertFalse(target.inMore)
+        XCTAssertEqual(changed.items.map(\.code), menu.items.map(\.code))
+        let before = try listFields(original)
+        let after = try listFields(try XCTUnwrap(MiWearProtobuf.parsePacket(update)))
+        let oldItems = before.filter { $0.number == 1 }.compactMap(\.bytes)
+        let newItems = after.filter { $0.number == 1 }.compactMap(\.bytes)
+        XCTAssertEqual(oldItems[0], newItems[0])
+        XCTAssertEqual(oldItems[2], newItems[2])
+        XCTAssertEqual(before.first(where: { $0.number == 33 })?.bytes, after.first(where: { $0.number == 33 })?.bytes)
+        let oldFields = try XCTUnwrap(ProtoReader.parse(oldItems[1]))
+        let newFields = try XCTUnwrap(ProtoReader.parse(newItems[1]))
+        XCTAssertEqual(oldFields.first(where: { $0.number == 27 })?.bytes, newFields.first(where: { $0.number == 27 })?.bytes)
+    }
+
+    func testMissingEntryDoesNotInventLauncherIdentifier() throws {
+        let menu = try XCTUnwrap(MiWearLauncherMenu.parse(try packet([item("settings", "Cài đặt", settings: true)])))
+        XCTAssertNil(menu.matchingApp(packageName: "com.band11.notes", name: "BandNotes"))
+        XCTAssertNil(menu.makingVisible(packageName: "com.band11.notes", name: "BandNotes"))
+    }
+
+    func testAlreadyVisibleAppDoesNotWriteMenu() throws {
+        let menu = try XCTUnwrap(MiWearLauncherMenu.parse(try packet([item("com.band11.notes", "BandNotes")])))
+        XCTAssertNil(menu.makingVisible(packageName: "com.band11.notes", name: "BandNotes"))
+    }
+
+    func testDuplicateNamesAreAmbiguousAndDoNotWrite() throws {
+        let menu = try XCTUnwrap(MiWearLauncherMenu.parse(try packet([
+            item("a", "BandNotes", hidden: true), item("b", "BandNotes", hidden: true)
+        ])))
+        XCTAssertNil(menu.makingVisible(packageName: "com.band11.notes", name: "BandNotes"))
+    }
+
+    func testSettingsEntryCannotBeModified() throws {
+        let menu = try XCTUnwrap(MiWearLauncherMenu.parse(try packet([
+            item("com.band11.notes", "BandNotes", hidden: true, settings: true)
+        ])))
+        XCTAssertNil(menu.makingVisible(packageName: "com.band11.notes", name: "BandNotes"))
+    }
+
+    func testAbsentMenuPayloadIsNotAValidSnapshot() throws {
+        let command = try XCTUnwrap(MiWearProtobuf.parsePacket(MiWearProtobuf.buildGetLauncherMenu()))
+        XCTAssertNil(MiWearLauncherMenu.parse(command))
+    }
+}

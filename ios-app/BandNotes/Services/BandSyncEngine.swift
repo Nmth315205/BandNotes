@@ -120,6 +120,7 @@ public final class BandSyncEngine: ObservableObject {
         let plan = Self.computeDeltaPlan(phoneNotes: notes, bandManifest: bandEntries)
 
         if plan.isEmpty {
+            await ble.repairBandNotesLauncherIfAvailable()
             progress = 1.0
             lastSyncedAt = Date()
             let msg = "Đã đồng bộ đầy đủ (không có thay đổi)."
@@ -177,6 +178,7 @@ public final class BandSyncEngine: ObservableObject {
             timeoutSeconds: 2.0
         )
 
+        await ble.repairBandNotesLauncherIfAvailable()
         lastSyncedAt = Date()
         let summary = "Xong: \(plan.toUpload.count) mới/sửa, \(plan.toUpdateMeta.count) cập nhật nhãn, \(plan.toDeleteIDs.count) xóa."
         statusText = summary

@@ -1,3 +1,4 @@
+import * as storeCore from '../src/common/storeCore.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -130,7 +131,7 @@ test('readiness waits for both the page and the connection', () => {
   h.conn.onopen()
   assert.equal(h.sent.length, 0)
   h.pageReady()
-  assert.deepEqual(h.sent[0], { cmd: 'ready', version: '1.1.3' })
+  assert.deepEqual(h.sent[0], { cmd: 'ready', version: '1.1.4' })
   h.conn.onclose()
   h.pageReady()
   assert.equal(h.sent.length, 1)
@@ -150,7 +151,7 @@ test('manifest request through the native message callback receives a response',
   h.pageReady()
   h.conn.onmessage({ data: JSON.stringify({ cmd: 'manifest_req' }) })
   await Promise.resolve()
-  assert.deepEqual(h.sent.at(-1), { cmd: 'manifest_res', version: '1.1.3', items: [] })
+  assert.deepEqual(h.sent.at(-1), { cmd: 'manifest_res', version: '1.1.4', items: [] })
 })
 
 
@@ -186,4 +187,40 @@ test('release manifest explicitly declares the supported Vela API level', () => 
   const manifest = JSON.parse(readFileSync(new URL('../src/manifest.json', import.meta.url), 'utf8'))
   assert.equal(manifest.minAPILevel, 1)
   assert.equal(manifest.package, 'com.band11.notes')
+})
+
+
+test('launcher icon declared by the manifest is a valid square PNG', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../src/manifest.json', import.meta.url), 'utf8'))
+  const icon = readFileSync(new URL('../src/' + manifest.icon.replace(/^\//, ''), import.meta.url))
+  assert.deepEqual([...icon.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10])
+  assert.equal(icon.readUInt32BE(16), icon.readUInt32BE(20))
+  assert.ok(icon.readUInt32BE(16) > 0)
+})
+
+test('saved notes can be read after app restart without a phone connection', async () => {
+  const values = new Map()
+  const files = new Map()
+  const storage = {
+    get({ key, default: fallback, success }) { success(values.get(key) ?? fallback) },
+    set({ key, value, success }) { values.set(key, value); success() }
+  }
+  const file = {
+    mkdir({ success }) { success() },
+    writeText({ uri, text, success }) { files.set(uri, text); success() },
+    writeArrayBuffer({ uri, buffer, success }) { files.set(uri, Buffer.from(buffer).toString('utf8')); success() },
+    readText({ uri, success, fail }) { files.has(uri) ? success({ text: files.get(uri) }) : fail() }
+  }
+  const source = readFileSync(new URL('../src/common/noteStore.js', import.meta.url), 'utf8')
+    .replace(/^import[\s\S]*?from ['"][^'"]+['"]\r?\n/gm, '')
+    .replace(/^export /gm, '')
+  const factory = new Function('storage', 'file', ...Object.keys(storeCore),
+    source + '\nreturn { saveNoteDocument, loadIndex, loadNoteBody }')
+  const openStore = () => factory(storage, file, ...Object.values(storeCore))
+  const firstSession = openStore()
+  const body = { id: 'offline-note', p: ['Ghi chú tiếng Việt lưu trên vòng'] }
+  await firstSession.saveNoteDocument({ id: body.id, title: 'Đọc ngoại tuyến', tag: '', pin: 1, hash: 'test', updatedAt: 1, chars: 35 }, body)
+  const restartedSession = openStore()
+  assert.equal((await restartedSession.loadIndex())[0].title, 'Đọc ngoại tuyến')
+  assert.deepEqual((await restartedSession.loadNoteBody(body.id)).paragraphs, body.p)
 })
