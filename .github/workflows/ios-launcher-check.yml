@@ -1,0 +1,96 @@
+name: Build iOS launcher menu check
+
+on:
+  push:
+    branches: [build/launcher-menu-check]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  ios:
+    name: Test and package launcher menu IPA
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Reuse verified v9 QuickApp
+        uses: actions/download-artifact@v4
+        with:
+          name: BandNotes-rpk
+          run-id: 51292797579
+          github-token: ${{ github.token }}
+          path: ios-app/BandNotes/Resources
+
+      - name: Verify installed QuickApp package identity
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, zipfile
+          from pathlib import Path
+          path = Path('ios-app/BandNotes/Resources/BandNotes.rpk')
+          assert hashlib.sha256(path.read_bytes()).hexdigest() == 'e900b022cb1fd17c1883a214c27c8835e806c7db529b5ffc5568bb5f7aa2fe62'
+          with zipfile.ZipFile(path) as archive:
+              manifest = json.loads(archive.read('manifest.json'))
+              assert manifest['package'] == 'com.band11.notes'
+              assert manifest['versionCode'] == 9
+          PY
+
+      - name: Prepare Xcode project
+        working-directory: ios-app
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          if ! command -v xcodegen >/dev/null; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+
+      - name: Run iOS tests
+        working-directory: ios-app
+        run: |
+          SIM_ID=$(python3 - <<'PY'
+          import json, subprocess
+          data = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '--json']))
+          for runtime, devices in data['devices'].items():
+              if 'iOS' not in runtime:
+                  continue
+              for device in devices:
+                  if device.get('isAvailable') and 'iPhone' in device.get('name', ''):
+                      print(device['udid'])
+                      raise SystemExit(0)
+          raise SystemExit('No iPhone simulator is installed')
+          PY
+          )
+          xcodebuild test \
+            -project BandNotes.xcodeproj \
+            -scheme BandNotes \
+            -destination "platform=iOS Simulator,id=$SIM_ID" \
+            -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build unsigned IPA
+        working-directory: ios-app
+        run: |
+          xcodebuild build \
+            -project BandNotes.xcodeproj \
+            -scheme BandNotes \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+          mkdir -p build/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/BandNotes.app build/Payload/
+          cd build
+          zip -qry BandNotes-menu-check-unsigned.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: BandNotes-menu-check-ipa
+          path: ios-app/build/BandNotes-menu-check-unsigned.ipa
