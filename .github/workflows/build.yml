@@ -33,8 +33,15 @@ jobs:
           github-token: ${{ github.token }}
           path: ios-app/BandNotes/Resources
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Set up verified XcodeGen 2.49.1 binary
+        run: |
+          TOOL_DIR="$RUNNER_TEMP/xcodegen-2.49.1"
+          mkdir -p "$TOOL_DIR"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$TOOL_DIR"
+          chmod +x "$TOOL_DIR/xcodegen/bin/xcodegen"
+          echo "$TOOL_DIR/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Generate Xcode project
         working-directory: ios-app
