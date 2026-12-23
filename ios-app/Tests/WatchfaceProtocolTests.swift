@@ -2,7 +2,7 @@ import XCTest
 @testable import BandNotes
 
 final class WatchfaceProtocolTests: XCTestCase {
-    private func packet(_ subtype: UInt32, _ body: (inout ProtoWriter) -> Void) throws -> MiWearParsedPacket {
+    private func packet(_ subtype: UInt32, _ body: @escaping (inout ProtoWriter) -> Void) throws -> MiWearParsedPacket {
         try XCTUnwrap(MiWearProtobuf.parsePacket(BandNotesWatchface.command(subtype, body: body)))
     }
 
