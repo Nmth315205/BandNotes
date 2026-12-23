@@ -64,10 +64,20 @@ public final class BandSyncEngine: ObservableObject {
         ble: MiBandBLEManager
     ) async throws -> String {
         guard !isSyncing else { return "Đang đồng bộ..." }
+        guard ble.connectionState.isReady, !ble.isProbing else {
+            throw MiWearProtocolError.notConnected
+        }
+        guard !ble.isInstallingRpk, !ble.isSynchronizingNotes else {
+            throw MiWearProtocolError.interconnectFailed("Đang cài hoặc đồng bộ, vui lòng chờ hoàn tất.")
+        }
         isSyncing = true
+        ble.isSynchronizingNotes = true
         progress = 0
         statusText = "Đang mở kênh BandNotes..."
-        defer { isSyncing = false }
+        defer {
+            isSyncing = false
+            ble.isSynchronizingNotes = false
+        }
 
         _ = try await ble.ensureInterconnectReady(packageName: MiBandBLEManager.targetPackageName)
 
@@ -195,28 +205,33 @@ public final class BandSyncEngine: ObservableObject {
         ], expectingCmd: "doc_ready", timeoutSeconds: 3.0)
 
         for (index, piece) in chunks.enumerated() {
-            _ = try await ble.sendInterconnectJSON([
+            let message: [String: Any] = [
                 "cmd": "doc_chunk",
                 "id": item.id,
                 "index": index,
                 "data": piece
-            ], expectingCmd: nil)
+            ]
+            do {
+                _ = try await ble.sendInterconnectJSON(message, expectingCmd: "chunk_ack", matching: {
+                    ($0["id"] as? String) == item.id && ($0["index"] as? Int) == index
+                })
+            } catch {
+                try Task.checkCancellation()
+                _ = try await ble.sendInterconnectJSON(message, expectingCmd: "chunk_ack", matching: {
+                    ($0["id"] as? String) == item.id && ($0["index"] as? Int) == index
+                })
+            }
             try await Task.sleep(nanoseconds: Self.chunkDelayNanoseconds)
         }
 
-        // Register waiter BEFORE sending doc_commit to avoid missing fast watch responses
-        let resultTask = Task {
-            try await ble.waitForInterconnectJSON(timeoutSeconds: 5.0) { json in
-                let cmd = json["cmd"] as? String
-                let id = json["id"] as? String
-                return id == item.id && (cmd == "doc_done" || cmd == "doc_error")
-            }
-        }
-        _ = try await ble.sendInterconnectJSON(
+        let result = try await ble.sendInterconnectJSON(
             ["cmd": "doc_commit", "id": item.id],
-            expectingCmd: nil
-        )
-        let result = try await resultTask.value
+            timeoutSeconds: 5.0,
+            matching: { json in
+                let cmd = json["cmd"] as? String
+                return (json["id"] as? String) == item.id && (cmd == "doc_done" || cmd == "doc_error")
+            }
+        ) ?? [:]
         if (result["cmd"] as? String) == "doc_error" {
             let reason = (result["reason"] as? String) ?? "unknown"
             throw MiWearProtocolError.interconnectFailed("Band lưu bài \(item.title) thất bại: \(reason)")

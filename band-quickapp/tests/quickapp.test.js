@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   decodeBase64ToUint8Array,
+  utf8BytesToString,
   decodeBase64ToUtf8
 } from '../src/common/base64.js'
 import {
@@ -95,4 +97,54 @@ test('normalizeReaderBlocks handles v2 Markdown blocks, tables, and legacy v1 pa
   assert.equal(v1Blocks.length, 2)
   assert.equal(v1Blocks[0].t, 'p')
   assert.equal(v1Blocks[0].x, 'Đoạn cũ 1')
+})
+
+
+function interconnectHarness(status = 2) {
+  const sent = []
+  const conn = {
+    getReadyState: ({ success }) => success({ status }),
+    send: ({ data }) => sent.push(data)
+  }
+  const source = readFileSync(new URL('../src/common/interconnectBridge.js', import.meta.url), 'utf8')
+    .replace(/^import[\s\S]*?from ['"][^'"]+['"]\r?\n/gm, '')
+    .replace(/^export /gm, '')
+  const factory = new Function('globalThis', 'interconnect', 'vibrator',
+    'decodeBase64ToUint8Array', 'utf8BytesToString', 'buildManifestItems', 'computeStorageStats',
+    'loadIndex', 'saveNoteDocument', 'updateNoteMeta', 'deleteNoteDocument', 'clearAllNotes', 'saveSyncStatus',
+    source + '\nreturn { initInterconnect, markPageReady }')
+  const noop = () => Promise.resolve()
+  const bridge = factory({}, { instance: () => conn }, { vibrate() {} },
+    decodeBase64ToUint8Array, utf8BytesToString, buildManifestItems, computeStorageStats,
+    () => Promise.resolve([]), noop, noop, noop, noop, noop)
+  bridge.initInterconnect()
+  return { conn, sent, pageReady: bridge.markPageReady }
+}
+
+test('readiness waits for both the page and the connection', () => {
+  const h = interconnectHarness()
+  h.conn.onopen()
+  assert.equal(h.sent.length, 0)
+  h.pageReady()
+  assert.deepEqual(h.sent[0], { cmd: 'ready', version: '1.1.2' })
+  h.conn.onclose()
+  h.pageReady()
+  assert.equal(h.sent.length, 1)
+  h.conn.onopen()
+  assert.equal(h.sent.length, 2)
+})
+
+test('already-connected QuickApp announces readiness after page initialization', () => {
+  const h = interconnectHarness(1)
+  assert.equal(h.sent.length, 0)
+  h.pageReady()
+  assert.equal(h.sent[0].cmd, 'ready')
+})
+
+test('manifest request through the native message callback receives a response', async () => {
+  const h = interconnectHarness(1)
+  h.pageReady()
+  h.conn.onmessage({ data: JSON.stringify({ cmd: 'manifest_req' }) })
+  await Promise.resolve()
+  assert.deepEqual(h.sent.at(-1), { cmd: 'manifest_res', version: '1.1.2', items: [] })
 })

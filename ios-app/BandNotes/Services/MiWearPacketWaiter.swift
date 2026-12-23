@@ -13,9 +13,11 @@ public final class MiWearPacketWaiter {
 
     public init() {}
 
+    @MainActor
     public func wait(
         timeoutSeconds: Double,
         description: String = "Gói phản hồi từ Band",
+        sending send: (() throws -> Void)? = nil,
         matching predicate: @escaping (MiWearParsedPacket) -> Bool
     ) async throws -> MiWearParsedPacket {
         let waitID = UUID()
@@ -33,6 +35,16 @@ public final class MiWearPacketWaiter {
             lock.lock()
             waiters.append(pending)
             lock.unlock()
+            do {
+                try send?()
+            } catch {
+                lock.lock()
+                let index = waiters.firstIndex(where: { $0.id == waitID })
+                let removed = index.map { waiters.remove(at: $0) }
+                lock.unlock()
+                removed?.timeoutTask?.cancel()
+                removed?.continuation.resume(throwing: error)
+            }
         }
     }
 

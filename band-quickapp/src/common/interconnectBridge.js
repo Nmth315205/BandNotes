@@ -11,10 +11,12 @@ import {
   saveSyncStatus
 } from './noteStore'
 
-const APP_VERSION = '1.1.0'
+const APP_VERSION = '1.1.2'
 const _root = typeof globalThis !== 'undefined' ? globalThis : {}
 const _shared = _root.__bandnotesBridgeState || (_root.__bandnotesBridgeState = {
   conn: null,
+  connected: false,
+  pageReady: false,
   uploadSession: null,
   listeners: []
 })
@@ -55,6 +57,15 @@ function sendReply(obj) {
   } catch (e) {
     console.error('[BandNotes] interconnect send exception', e)
   }
+}
+
+function announceReady() {
+  if (_shared.connected && _shared.pageReady) sendReply({ cmd: 'ready', version: APP_VERSION })
+}
+
+export function markPageReady() {
+  _shared.pageReady = true
+  announceReady()
 }
 
 function vibrateShort() {
@@ -253,20 +264,28 @@ export function initInterconnect() {
     conn.getReadyState({
       success: data => {
         const isOpen = !!(data && data.status === 1)
+        if (isOpen) {
+          _shared.connected = true
+          announceReady()
+        }
         saveSyncStatus({ connected: isOpen })
         emitChange('status', { connected: isOpen })
       }
     })
     conn.onopen = () => {
+      _shared.connected = true
+      announceReady()
       saveSyncStatus({ connected: true, lastEvent: 'Đã kết nối iPhone' })
       emitChange('status', { connected: true })
     }
     conn.onclose = () => {
+      _shared.connected = false
       _shared.uploadSession = null
       saveSyncStatus({ connected: false, lastEvent: 'Đã ngắt kết nối' })
       emitChange('status', { connected: false })
     }
     conn.onerror = () => {
+      _shared.connected = false
       _shared.uploadSession = null
       saveSyncStatus({ connected: false, lastEvent: 'Lỗi kết nối BLE' })
       emitChange('status', { connected: false })

@@ -1,6 +1,43 @@
 import XCTest
 @testable import BandNotes
 
+final class QuickAppSyncRegressionTests: XCTestCase {
+    private enum SendFailure: Error { case disconnected }
+
+    func testReplyDuringSendIsDelivered() async throws {
+        let waiter = MiWearPacketWaiter()
+        let reply = try XCTUnwrap(MiWearProtobuf.parsePacket(MiWearProtobuf.buildGetAppList()))
+        let received = try await waiter.wait(timeoutSeconds: 1, sending: {
+            XCTAssertTrue(waiter.deliver(reply))
+        }) { $0.type == 20 && $0.subtype == 0 }
+        XCTAssertEqual(received.type, 20)
+        XCTAssertFalse(waiter.deliver(reply))
+    }
+
+    func testSendFailureRemovesWaiter() async throws {
+        let waiter = MiWearPacketWaiter()
+        do {
+            _ = try await waiter.wait(timeoutSeconds: 1, sending: {
+                throw SendFailure.disconnected
+            }) { _ in true }
+            XCTFail("Expected send failure")
+        } catch SendFailure.disconnected {
+            let reply = try XCTUnwrap(MiWearProtobuf.parsePacket(MiWearProtobuf.buildGetAppList()))
+            XCTAssertFalse(waiter.deliver(reply))
+        }
+    }
+
+    func testLaunchContainsHomeURI() throws {
+        let ref = RpkRef(packageName: "com.band11.notes", fingerprint: Data(repeating: 1, count: 20))
+        let uri = "hap://app/com.band11.notes/pages/home"
+        let packet = try XCTUnwrap(MiWearProtobuf.parsePacket(MiWearProtobuf.buildLaunchApp(ref: ref, uri: uri)))
+        let rpk = try XCTUnwrap(ProtoReader.parse(try XCTUnwrap(packet.firstBytes(field: 22))))
+        let launch = try XCTUnwrap(ProtoReader.parse(try XCTUnwrap(rpk.first(where: { $0.number == 6 })?.bytes)))
+        let actual = try XCTUnwrap(launch.first(where: { $0.number == 2 })?.bytes)
+        XCTAssertEqual(String(data: actual, encoding: .utf8), uri)
+    }
+}
+
 final class MiWearProtocolTests: XCTestCase {
     func testCRC16ARCTestVector() {
         let data = Data("123456789".utf8)

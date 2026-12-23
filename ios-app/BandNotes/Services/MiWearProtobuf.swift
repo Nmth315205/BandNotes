@@ -307,14 +307,14 @@ public enum MiWearProtobuf {
         return w.data
     }
 
-    public static func buildLaunchApp(ref: RpkRef) -> Data {
+    public static func buildLaunchApp(ref: RpkRef, uri: String? = nil) -> Data {
         var w = ProtoWriter()
         w.writeUInt32(field: 1, value: CommandType.thirdPartyApp)
         w.writeUInt32(field: 2, value: 4)
         w.writeMessage(field: 22) { rpk in
             rpk.writeMessage(field: 6) { launch in
                 writeRpkRef(&launch, field: 1, ref: ref)
-                launch.writeString(field: 2, value: ref.packageName)
+                if let uri { launch.writeString(field: 2, value: uri) }
             }
         }
         return w.data
