@@ -11,7 +11,7 @@ import {
   saveSyncStatus
 } from './noteStore'
 
-const APP_VERSION = '1.1.2'
+const APP_VERSION = '1.1.3'
 const _root = typeof globalThis !== 'undefined' ? globalThis : {}
 const _shared = _root.__bandnotesBridgeState || (_root.__bandnotesBridgeState = {
   conn: null,
@@ -261,17 +261,6 @@ export function initInterconnect() {
       _shared.conn = interconnect.instance()
     }
     const conn = _shared.conn
-    conn.getReadyState({
-      success: data => {
-        const isOpen = !!(data && data.status === 1)
-        if (isOpen) {
-          _shared.connected = true
-          announceReady()
-        }
-        saveSyncStatus({ connected: isOpen })
-        emitChange('status', { connected: isOpen })
-      }
-    })
     conn.onopen = () => {
       _shared.connected = true
       announceReady()
@@ -292,6 +281,24 @@ export function initInterconnect() {
     }
     conn.onmessage = evt => {
       handleMessage(evt && evt.data !== undefined ? evt.data : evt)
+    }
+    // Bind all native callbacks before querying state. Some runtimes deliver
+    // pending messages synchronously during getReadyState, or throw here.
+    try {
+      conn.getReadyState({
+        success: data => {
+          const isOpen = !!(data && data.status === 1)
+          _shared.connected = isOpen
+          if (isOpen) announceReady()
+          saveSyncStatus({ connected: isOpen })
+          emitChange('status', { connected: isOpen })
+        },
+        fail: (err, code) => {
+          console.error('[BandNotes] interconnect state fail', code, err)
+        }
+      })
+    } catch (e) {
+      console.error('[BandNotes] interconnect state exception', e)
     }
   } catch (e) {
     // Allow graceful fallback if simulator lacks interconnect.

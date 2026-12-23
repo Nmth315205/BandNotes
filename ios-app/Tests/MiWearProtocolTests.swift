@@ -27,6 +27,28 @@ final class QuickAppSyncRegressionTests: XCTestCase {
         }
     }
 
+    func testColdLaunchAnnouncesPhoneBeforeProbingWatch() throws {
+        let ref = RpkRef(packageName: "com.band11.notes", fingerprint: Data(repeating: 1, count: 20))
+        let messages = MiWearProtobuf.buildInterconnectOpeningSequence(ref: ref, launch: true, uri: "pages/home")
+        let packets = try messages.map { try XCTUnwrap(MiWearProtobuf.parsePacket($0.data)) }
+        XCTAssertEqual(packets.map(\.type), [20, 20, 20])
+        XCTAssertEqual(packets.map(\.subtype), [4, 7, 8])
+        let rpk = try XCTUnwrap(ProtoReader.parse(try XCTUnwrap(packets[1].firstBytes(field: 22))))
+        let status = try XCTUnwrap(ProtoReader.parse(try XCTUnwrap(rpk.first(where: { $0.number == 8 })?.bytes)))
+        XCTAssertEqual(status.first(where: { $0.number == 2 })?.varint, 1)
+        let message = try XCTUnwrap(MiWearProtobuf.parseInterconnectMessage(packets[2]))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: message.payload) as? [String: String])
+        XCTAssertEqual(json["cmd"], "ping")
+        XCTAssertEqual(message.ref.packageName, ref.packageName)
+    }
+
+    func testReconnectionProbesWithoutLaunchingOrReinstalling() throws {
+        let ref = RpkRef(packageName: "com.band11.notes", fingerprint: Data(repeating: 1, count: 20))
+        let packets = try MiWearProtobuf.buildInterconnectOpeningSequence(ref: ref, launch: false)
+            .map { try XCTUnwrap(MiWearProtobuf.parsePacket($0.data)) }
+        XCTAssertEqual(packets.map(\.subtype), [7, 8])
+    }
+
     func testLaunchContainsHomeURI() throws {
         let ref = RpkRef(packageName: "com.band11.notes", fingerprint: Data(repeating: 1, count: 20))
         let uri = "hap://app/com.band11.notes/pages/home"

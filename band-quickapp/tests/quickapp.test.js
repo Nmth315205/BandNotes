@@ -100,10 +100,14 @@ test('normalizeReaderBlocks handles v2 Markdown blocks, tables, and legacy v1 pa
 })
 
 
-function interconnectHarness(status = 2) {
+function interconnectHarness(status = 2, options = {}) {
   const sent = []
   const conn = {
-    getReadyState: ({ success }) => success({ status }),
+    getReadyState: ({ success }) => {
+      if (options.stateThrows) throw new Error('native state unavailable')
+      if (options.pendingMessage) conn.onmessage({ data: JSON.stringify(options.pendingMessage) })
+      success({ status })
+    },
     send: ({ data }) => sent.push(data)
   }
   const source = readFileSync(new URL('../src/common/interconnectBridge.js', import.meta.url), 'utf8')
@@ -126,7 +130,7 @@ test('readiness waits for both the page and the connection', () => {
   h.conn.onopen()
   assert.equal(h.sent.length, 0)
   h.pageReady()
-  assert.deepEqual(h.sent[0], { cmd: 'ready', version: '1.1.2' })
+  assert.deepEqual(h.sent[0], { cmd: 'ready', version: '1.1.3' })
   h.conn.onclose()
   h.pageReady()
   assert.equal(h.sent.length, 1)
@@ -146,5 +150,40 @@ test('manifest request through the native message callback receives a response',
   h.pageReady()
   h.conn.onmessage({ data: JSON.stringify({ cmd: 'manifest_req' }) })
   await Promise.resolve()
-  assert.deepEqual(h.sent.at(-1), { cmd: 'manifest_res', version: '1.1.2', items: [] })
+  assert.deepEqual(h.sent.at(-1), { cmd: 'manifest_res', version: '1.1.3', items: [] })
+})
+
+
+test('native callbacks survive a failed initial state query', async () => {
+  const h = interconnectHarness(2, { stateThrows: true })
+  h.pageReady()
+  assert.equal(typeof h.conn.onopen, 'function')
+  assert.equal(typeof h.conn.onmessage, 'function')
+  h.conn.onopen()
+  assert.equal(h.sent.at(-1).cmd, 'ready')
+  h.conn.onmessage({ data: JSON.stringify({ cmd: 'ping' }) })
+  await Promise.resolve()
+  assert.equal(h.sent.at(-1).cmd, 'pong')
+})
+
+test('messages delivered during getReadyState are handled', async () => {
+  const h = interconnectHarness(1, { pendingMessage: { cmd: 'ping' } })
+  await Promise.resolve()
+  assert.equal(h.sent.at(-1).cmd, 'pong')
+})
+
+test('returning to an already connected app responds without reinstall', async () => {
+  const h = interconnectHarness(1)
+  h.pageReady()
+  h.conn.onclose()
+  h.conn.onopen()
+  h.conn.onmessage({ data: JSON.stringify({ cmd: 'manifest_req' }) })
+  await Promise.resolve()
+  assert.equal(h.sent.at(-1).cmd, 'manifest_res')
+})
+
+test('release manifest explicitly declares the supported Vela API level', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../src/manifest.json', import.meta.url), 'utf8'))
+  assert.equal(manifest.minAPILevel, 1)
+  assert.equal(manifest.package, 'com.band11.notes')
 })

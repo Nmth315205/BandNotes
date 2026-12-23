@@ -709,38 +709,65 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             throw MiWearProtocolError.interconnectFailed("Thiếu RpkRef cho \(packageName).")
         }
 
-        if !interconnectOpen {
-            let uri = "pages/home"
-            let supportsReady = installedApps.contains { $0.packageName == packageName && $0.versionCode >= 6 }
-            if supportsReady {
-                let targets: [String?] = [uri, nil, "hap://app/\(ref.packageName)/pages/home"]
-                var lastError: Error = MiWearProtocolError.interconnectFailed("QuickApp chưa báo sẵn sàng.")
-                for target in targets {
-                    do {
-                        log("Mở QuickApp: \(target ?? "trang mặc định")")
-                        _ = try await waitForInterconnectJSON(timeoutSeconds: 10.0, sending: {
-                            try self.sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: ref, uri: target), label: "LaunchApp")
-                        }) { ($0["cmd"] as? String) == "ready" }
-                        return ref
-                    } catch is CancellationError {
-                        throw CancellationError()
-                    } catch {
-                        lastError = error
+        if interconnectOpen { return ref }
+
+        // First reconnect an app that is already running. Reinstalling is never
+        // needed just to reopen its Interconnect channel.
+        let attempts: [(launch: Bool, uri: String?, timeout: Double)] = [
+            (false, nil, 2.0),
+            (true, "pages/home", 8.0),
+            (true, nil, 8.0),
+            (true, "hap://app/\(ref.packageName)/pages/home", 8.0)
+        ]
+        let generation = sessionGeneration
+        var lastError: Error = MiWearProtocolError.interconnectFailed("QuickApp chưa phản hồi kết nối.")
+        for attempt in attempts {
+            try Task.checkCancellation()
+            guard generation == sessionGeneration, connectionState.isReady else {
+                throw MiWearProtocolError.notConnected
+            }
+            var retryTask: Task<Void, Never>?
+            do {
+                log(attempt.launch ? "Mở QuickApp: \(attempt.uri ?? "trang mặc định")" : "Nối lại QuickApp đã cài, không cài lại gói.")
+                _ = try await waitForInterconnectJSON(timeoutSeconds: attempt.timeout, sending: {
+                    for message in MiWearProtobuf.buildInterconnectOpeningSequence(
+                        ref: ref, launch: attempt.launch, uri: attempt.uri
+                    ) {
+                        try self.sendEncryptedProtobuf(message.data, label: message.label)
                     }
+                    // A cold app can start after the initial phone-status packet.
+                    // Retry the status/probe only, never relaunch it in this task.
+                    retryTask = Task { @MainActor [weak self] in
+                        for delay: UInt64 in [350_000_000, 1_000_000_000, 2_000_000_000] {
+                            do {
+                                try await Task.sleep(nanoseconds: delay)
+                                try Task.checkCancellation()
+                                guard let self, generation == self.sessionGeneration,
+                                      self.connectionState.isReady else { return }
+                                for message in MiWearProtobuf.buildInterconnectOpeningSequence(ref: ref, launch: false) {
+                                    try self.sendEncryptedProtobuf(message.data, label: message.label)
+                                }
+                            } catch { return }
+                        }
+                    }
+                }) { json in
+                    let cmd = json["cmd"] as? String
+                    return cmd == "ready" || cmd == "pong"
                 }
-                throw lastError
-            } else {
-                _ = try? await packetWaiter.wait(timeoutSeconds: 8.0, description: "QuickApp yêu cầu kết nối", sending: {
-                    try self.sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: ref, uri: uri), label: "LaunchApp")
-                }) { pkt in
-                    pkt.type == MiWearProtobuf.CommandType.thirdPartyApp && pkt.subtype == 6
-                        && MiWearProtobuf.parseAppStatusRequest(pkt)?.packageName == packageName
+                retryTask?.cancel()
+                return ref
+            } catch is CancellationError {
+                retryTask?.cancel()
+                throw CancellationError()
+            } catch {
+                retryTask?.cancel()
+                guard generation == sessionGeneration, connectionState.isReady else {
+                    throw MiWearProtocolError.notConnected
                 }
+                lastError = error
             }
         }
-        try sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "PhoneAppStatus(1)")
-
-        return ref
+        throw lastError
     }
 
     public func sendInterconnectJSON(

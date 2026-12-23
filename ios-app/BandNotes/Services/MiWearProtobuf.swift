@@ -334,6 +334,20 @@ public enum MiWearProtobuf {
         return w.data
     }
 
+    // Phone status must precede the probe. Waiting for a watch "ready"
+    // message before announcing the phone creates a circular wait on Band 9.
+    public static func buildInterconnectOpeningSequence(
+        ref: RpkRef, launch: Bool, uri: String? = nil
+    ) -> [(label: String, data: Data)] {
+        var messages: [(label: String, data: Data)] = []
+        if launch {
+            messages.append(("LaunchApp", buildLaunchApp(ref: ref, uri: uri)))
+        }
+        messages.append(("PhoneAppStatus(1)", buildPhoneAppStatus(ref: ref, status: 1)))
+        messages.append(("IC:ping", buildSendInterconnectMessage(ref: ref, payload: Data("{\"cmd\":\"ping\"}".utf8))))
+        return messages
+    }
+
     public static func buildSendInterconnectMessage(ref: RpkRef, payload: Data) -> Data {
         var w = ProtoWriter()
         w.writeUInt32(field: 1, value: CommandType.thirdPartyApp)
