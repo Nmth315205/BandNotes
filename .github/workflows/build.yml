@@ -10,7 +10,7 @@ permissions:
 jobs:
   build-ios:
     name: Build & Test iOS (.ipa)
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -47,7 +47,7 @@ jobs:
           )
           if [ -n "$SIM_ID" ]; then
             echo "Using iOS Simulator UDID: $SIM_ID"
-            xcodebuild test \
+            xcodebuild test -parallel-testing-enabled NO \
               -project BandNotes.xcodeproj \
               -scheme BandNotes \
               -destination "platform=iOS Simulator,id=$SIM_ID" \
