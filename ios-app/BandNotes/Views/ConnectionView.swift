@@ -37,6 +37,7 @@ public struct ConnectionView: View {
                 statusSection
                 authKeySection
                 deviceDiscoverySection
+                launcherMenuSection
                 rpkInstallSection
                 syncSection
                 logsSection
@@ -238,6 +239,36 @@ public struct ConnectionView: View {
         }
     }
 
+    private var launcherMenuSection: some View {
+        Section("BandNotes trong danh sách ứng dụng") {
+            Button {
+                Task {
+                    do { alertMessage = try await ble.showBandNotesInLauncher() }
+                    catch { alertMessage = error.localizedDescription }
+                }
+            } label: {
+                Label("Hiện BandNotes trên vòng", systemImage: "square.grid.2x2")
+            }
+            .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || syncEngine.isSyncing || ble.isUpdatingAppMenu)
+
+            if ble.isUpdatingAppMenu {
+                ProgressView("Đang kiểm tra danh sách trên vòng...")
+            }
+            if ble.hasLauncherMenuBackup {
+                Button("Khôi phục danh sách trước đó") {
+                    Task {
+                        do { alertMessage = try await ble.restoreLauncherMenu() }
+                        catch { alertMessage = error.localizedDescription }
+                    }
+                }
+                .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || syncEngine.isSyncing || ble.isUpdatingAppMenu)
+            }
+            ShareLink(item: ble.launcherMenuReport) {
+                Label("Chia sẻ nhật ký danh sách ứng dụng", systemImage: "square.and.arrow.up")
+            }
+        }
+    }
+
     private var rpkInstallSection: some View {
         Section {
             if let bundled = bundledRpkURL {
@@ -248,7 +279,7 @@ public struct ConnectionView: View {
                 } label: {
                     Label("Cài / Cập nhật BandNotes.rpk tích hợp sẵn", systemImage: "arrow.down.app.fill")
                 }
-                .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || ble.supportsThirdPartyApp == false)
+                .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || ble.isUpdatingAppMenu || ble.supportsThirdPartyApp == false)
 
                 Button {
                     exportBundledRpk(from: bundled)
@@ -262,7 +293,7 @@ public struct ConnectionView: View {
             } label: {
                 Label("Chọn file .rpk từ ứng dụng Tệp...", systemImage: "doc.badge.plus")
             }
-            .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || ble.supportsThirdPartyApp == false)
+            .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || ble.isUpdatingAppMenu || ble.supportsThirdPartyApp == false)
 
             if ble.isInstallingRpk {
                 VStack(alignment: .leading, spacing: 4) {
@@ -291,7 +322,7 @@ public struct ConnectionView: View {
             } label: {
                 Label("Đồng bộ Delta Sync ngay (\(repo.syncEnabledNotes.count) bài)", systemImage: "arrow.triangle.2.circlepath")
             }
-            .disabled(!ble.connectionState.isReady || ble.isProbing || syncEngine.isSyncing)
+            .disabled(!ble.connectionState.isReady || ble.isProbing || syncEngine.isSyncing || ble.isUpdatingAppMenu)
 
             if syncEngine.isSyncing {
                 ProgressView(value: syncEngine.progress)

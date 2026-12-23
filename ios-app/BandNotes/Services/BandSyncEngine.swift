@@ -74,7 +74,7 @@ public final class BandSyncEngine: ObservableObject {
         guard ble.connectionState.isReady, !ble.isProbing else {
             throw MiWearProtocolError.notConnected
         }
-        guard !ble.isInstallingRpk, !ble.isSynchronizingNotes else {
+        guard !ble.isInstallingRpk, !ble.isSynchronizingNotes, !ble.isUpdatingAppMenu else {
             throw MiWearProtocolError.interconnectFailed("Đang cài hoặc đồng bộ, vui lòng chờ hoàn tất.")
         }
         isSyncing = true

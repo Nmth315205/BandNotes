@@ -71,6 +71,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     private var connectOperationDeviceID: UUID?
     private var sessionGeneration = UUID()
     var isSynchronizingNotes = false
+    @Published public private(set) var isUpdatingAppMenu = false
     private var writeCharacteristic: CBCharacteristic?
     private var notifyCharacteristics: [CBCharacteristic] = []
 
@@ -185,7 +186,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             return
         }
         if connectionState.isReady, activePeripheral?.identifier == deviceID { return }
-        guard !isInstallingRpk, !isSynchronizingNotes else {
+        guard !isInstallingRpk, !isSynchronizingNotes, !isUpdatingAppMenu else {
             throw MiWearProtocolError.handshakeFailed("Đang cài hoặc đồng bộ, vui lòng chờ hoàn tất.")
         }
         let operation = Task {
@@ -584,7 +585,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
 
     private func performRpkInstall(data: Data, fromSync: Bool) async throws -> RpkAppInfo {
         guard connectionState.isReady else { throw MiWearProtocolError.notConnected }
-        guard !isInstallingRpk, (!isSynchronizingNotes || fromSync), interconnectWaiters.isEmpty else {
+        guard !isInstallingRpk, !isUpdatingAppMenu, (!isSynchronizingNotes || fromSync), interconnectWaiters.isEmpty else {
             throw MiWearProtocolError.installFailed("Đang cài hoặc đồng bộ, vui lòng chờ hoàn tất.")
         }
         guard !isProbing else {
@@ -727,6 +728,128 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             try sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: confirmedApp.ref), label: "LaunchApp")
         }
         return confirmedApp
+    }
+
+    // MARK: - Native launcher menu, separate from the installed RPK registry
+    private var launcherBackupKey: String? {
+        activePeripheral.map { "BandNotes.launcherBackup." + $0.identifier.uuidString }
+    }
+
+    public var hasLauncherMenuBackup: Bool {
+        guard let key = launcherBackupKey else { return false }
+        return UserDefaults.standard.data(forKey: key) != nil
+    }
+
+    public var launcherMenuReport: String {
+        "BandNotes menu build 1.1.4\nModel: \(deviceInfo?.model ?? connectedPeripheralName)\nFirmware: \(deviceInfo?.firmware ?? "?")\n"
+            + logs.reversed().filter { $0.contains("[Menu]") }.joined(separator: "\n")
+    }
+
+    private func requireMenuSession(_ generation: UUID) throws {
+        guard generation == sessionGeneration, connectionState.isReady else {
+            throw MiWearProtocolError.notConnected
+        }
+    }
+
+    private func readLauncherMenu(generation: UUID) async throws -> LauncherMenu {
+        try requireMenuSession(generation)
+        let packet = try await packetWaiter.wait(timeoutSeconds: 5, description: "Danh sách ứng dụng trên vòng (2/29)", sending: {
+            try self.sendEncryptedProtobuf(LauncherMenu.readCommand(), label: "GetLauncherMenu")
+        }) { $0.type == 2 && $0.subtype == 29 }
+        try requireMenuSession(generation)
+        let menu = try LauncherMenu.fromResponse(packet)
+        for entry in menu.entries {
+            log("[Menu] code=\(entry.code), name=\(entry.name), hidden=\(entry.disabled), more=\(entry.inMore), settings=\(entry.isSettings)")
+        }
+        return menu
+    }
+
+    private func writeLauncherMenu(_ payload: Data, generation: UUID) async throws {
+        try requireMenuSession(generation)
+        let command = try LauncherMenu.writeCommand(payload: payload)
+        try sendEncryptedProtobuf(command, label: "SetLauncherMenu")
+        // Some firmware does not acknowledge 2/30. Verify with a fresh 2/29.
+        try await Task.sleep(nanoseconds: 600_000_000)
+        try requireMenuSession(generation)
+    }
+
+    public func showBandNotesInLauncher() async throws -> String {
+        guard connectionState.isReady, !isProbing else { throw MiWearProtocolError.notConnected }
+        guard !isUpdatingAppMenu, !isInstallingRpk, !isSynchronizingNotes, interconnectWaiters.isEmpty else {
+            throw MiWearProtocolError.installFailed("Đang cài, đồng bộ hoặc cập nhật danh sách ứng dụng; hãy đợi hoàn tất.")
+        }
+        isUpdatingAppMenu = true
+        defer { isUpdatingAppMenu = false }
+        let generation = sessionGeneration
+        let apps = try await refreshInstalledApps()
+        guard apps.contains(where: { $0.packageName == Self.targetPackageName }) else {
+            throw MiWearProtocolError.installFailed("Chưa có gói BandNotes trên vòng. Hãy cài BandNotes trước.")
+        }
+        let previous = try await readLauncherMenu(generation: generation)
+        let updated = try previous.showing(package: Self.targetPackageName, name: "BandNotes")
+        if updated.payload == previous.payload {
+            log("[Menu] BandNotes đã được bật trong danh sách chính; chưa có thay đổi.")
+            return "Vòng đang báo mục BandNotes đã được bật trong danh sách chính. Nếu vẫn không thấy, hãy chia sẻ nhật ký danh sách ứng dụng để kiểm tra firmware."
+        }
+        try requireMenuSession(generation)
+        guard let key = launcherBackupKey else { throw MiWearProtocolError.notConnected }
+        UserDefaults.standard.set(previous.payload, forKey: key)
+        log("[Menu] Đã lưu danh sách trước khi cập nhật; chỉ thay đổi mục BandNotes.")
+        do {
+            try await writeLauncherMenu(updated.payload, generation: generation)
+            for attempt in 0..<2 {
+                let confirmed = try await readLauncherMenu(generation: generation)
+                if confirmed.confirmsShowing(package: Self.targetPackageName, name: "BandNotes", previous: previous) {
+                    log("[Menu] Đọc lại: có mục BandNotes được bật, các mục khác giữ nguyên.")
+                    return "Vòng đã lưu mục BandNotes trong danh sách chính. Hãy quay về mặt đồng hồ rồi mở lại danh sách ứng dụng để kiểm tra."
+                }
+                if attempt == 0 { try await Task.sleep(nanoseconds: 1_000_000_000) }
+            }
+            throw LauncherMenuError.notAccepted
+        } catch {
+            let originalError = error
+            log("[Menu] Chưa xác nhận cập nhật: \(error.localizedDescription)")
+            if generation == sessionGeneration, connectionState.isReady {
+                do {
+                    try await writeLauncherMenu(previous.payload, generation: generation)
+                    let restored = try await readLauncherMenu(generation: generation)
+                    guard restored.entries.map(\.state) == previous.entries.map(\.state) else {
+                        throw LauncherMenuError.invalidResponse
+                    }
+                    log("[Menu] Đã xác nhận khôi phục danh sách trước đó.")
+                } catch {
+                    log("[Menu] Chưa xác nhận khôi phục: \(error.localizedDescription)")
+                    throw MiWearProtocolError.installFailed("Chưa xác nhận được cập nhật hoặc khôi phục. Bản sao đã được lưu; hãy dùng nút Khôi phục danh sách và chia sẻ nhật ký danh sách ứng dụng.")
+                }
+            }
+            throw originalError
+        }
+    }
+
+    public func restoreLauncherMenu() async throws -> String {
+        guard connectionState.isReady, !isProbing else { throw MiWearProtocolError.notConnected }
+        guard !isUpdatingAppMenu, !isInstallingRpk, !isSynchronizingNotes, interconnectWaiters.isEmpty else {
+            throw MiWearProtocolError.installFailed("Đang bận; hãy đợi thao tác hiện tại hoàn tất.")
+        }
+        guard let key = launcherBackupKey, let data = UserDefaults.standard.data(forKey: key) else {
+            throw MiWearProtocolError.installFailed("Chưa có bản sao danh sách của thiết bị này.")
+        }
+        isUpdatingAppMenu = true
+        defer { isUpdatingAppMenu = false }
+        let generation = sessionGeneration
+        let saved = try LauncherMenu(payload: data)
+        let current = try await readLauncherMenu(generation: generation)
+        guard current.canRestore(saved, package: Self.targetPackageName, name: "BandNotes") else {
+            throw MiWearProtocolError.installFailed("Danh sách đã có thay đổi khác sau khi lưu. Chưa khôi phục để tránh ghi đè các thay đổi đó.")
+        }
+        try await writeLauncherMenu(data, generation: generation)
+        let confirmed = try await readLauncherMenu(generation: generation)
+        guard confirmed.entries.map(\.state) == saved.entries.map(\.state) else {
+            throw MiWearProtocolError.installFailed("Vòng chưa xác nhận khôi phục. Bản sao vẫn được giữ lại.")
+        }
+        log("[Menu] Khôi phục danh sách từ bản sao đã lưu.")
+        UserDefaults.standard.removeObject(forKey: key)
+        return "Đã xác nhận khôi phục danh sách ứng dụng trước đó."
     }
 
     // MARK: - Interconnect Channel (20/4, 20/6, 20/7, 20/8, 20/9)
