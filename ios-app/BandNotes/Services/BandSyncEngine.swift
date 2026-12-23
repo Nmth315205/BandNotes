@@ -58,6 +58,13 @@ public final class BandSyncEngine: ObservableObject {
         )
     }
 
+    nonisolated public static func requiresBundledQuickAppInstall(
+        installedVersion: UInt32?, bundledVersion: UInt32
+    ) -> Bool {
+        guard let installedVersion else { return true }
+        return installedVersion < bundledVersion
+    }
+
     // MARK: - Execute One-Way Delta Sync over BLE Interconnect
     public func syncNow(
         notes: [NoteItem],
@@ -73,12 +80,14 @@ public final class BandSyncEngine: ObservableObject {
         isSyncing = true
         ble.isSynchronizingNotes = true
         progress = 0
-        statusText = "Đang mở kênh BandNotes..."
+        statusText = "Đang kiểm tra BandNotes trên vòng..."
         defer {
             isSyncing = false
             ble.isSynchronizingNotes = false
         }
 
+        try await ble.ensureBundledQuickAppInstalledForSync()
+        statusText = "Đang mở kênh BandNotes..."
         _ = try await ble.ensureInterconnectReady(packageName: MiBandBLEManager.targetPackageName)
 
         statusText = "Đang đối chiếu danh sách trên Band..."

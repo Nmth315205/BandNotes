@@ -27,6 +27,22 @@ final class QuickAppSyncRegressionTests: XCTestCase {
         }
     }
 
+    func testMissingQuickAppIsAutomaticallyInstalledForSync() {
+        XCTAssertTrue(BandSyncEngine.requiresBundledQuickAppInstall(installedVersion: nil, bundledVersion: 8))
+    }
+
+    func testOlderQuickAppIsAutomaticallyUpdated() {
+        XCTAssertTrue(BandSyncEngine.requiresBundledQuickAppInstall(installedVersion: 7, bundledVersion: 8))
+    }
+
+    func testInstalledQuickAppIsNotReinstalledOnNextSync() {
+        XCTAssertFalse(BandSyncEngine.requiresBundledQuickAppInstall(installedVersion: 8, bundledVersion: 8))
+    }
+
+    func testNewerQuickAppIsNeverDowngradedBySync() {
+        XCTAssertFalse(BandSyncEngine.requiresBundledQuickAppInstall(installedVersion: 9, bundledVersion: 8))
+    }
+
     func testColdLaunchAnnouncesPhoneBeforeProbingWatch() throws {
         let ref = RpkRef(packageName: "com.band11.notes", fingerprint: Data(repeating: 1, count: 20))
         let messages = MiWearProtobuf.buildInterconnectOpeningSequence(ref: ref, launch: true, uri: "pages/home")

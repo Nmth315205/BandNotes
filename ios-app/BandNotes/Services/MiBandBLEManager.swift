@@ -550,10 +550,41 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         return apps
     }
 
+    // Used by sync so the install button is not a prerequisite. Never uninstall
+    // an existing package, and never reinstall an equal or newer version.
+    func ensureBundledQuickAppInstalledForSync() async throws {
+        guard isSynchronizingNotes else { throw MiWearProtocolError.notConnected }
+        guard let url = Bundle.main.url(forResource: "BandNotes", withExtension: "rpk") else {
+            throw MiWearProtocolError.installFailed("Bản iPhone thiếu BandNotes.rpk tích hợp.")
+        }
+        let data = try Data(contentsOf: url)
+        guard let meta = MiWearInstallSupport.parseRpkMetadata(from: data),
+              meta.packageName == Self.targetPackageName else {
+            throw MiWearProtocolError.installFailed("Gói BandNotes.rpk tích hợp không hợp lệ.")
+        }
+        // If the query fails, propagate that error rather than assume the app is
+        // absent and repeatedly upload it.
+        let apps = try await refreshInstalledApps()
+        let existing = apps.first { $0.packageName == Self.targetPackageName }
+        if BandSyncEngine.requiresBundledQuickAppInstall(
+            installedVersion: existing?.versionCode, bundledVersion: meta.versionCode
+        ) {
+            log(existing == nil ? "Tự cài BandNotes lần đầu để đồng bộ." : "Tự cập nhật BandNotes lên v\(meta.versionCode).")
+            _ = try await performRpkInstall(data: data, fromSync: true)
+        } else {
+            targetAppRef = existing?.ref
+            log("Giữ BandNotes v\(existing?.versionCode ?? 0) đã cài, chỉ mở lại để đồng bộ.")
+        }
+    }
+
     // MARK: - Install Signed .rpk over Mass Channel 2 (op=1 Plain)
     public func installRpk(data: Data) async throws -> RpkAppInfo {
+        try await performRpkInstall(data: data, fromSync: false)
+    }
+
+    private func performRpkInstall(data: Data, fromSync: Bool) async throws -> RpkAppInfo {
         guard connectionState.isReady else { throw MiWearProtocolError.notConnected }
-        guard !isInstallingRpk, !isSynchronizingNotes, interconnectWaiters.isEmpty else {
+        guard !isInstallingRpk, (!isSynchronizingNotes || fromSync), interconnectWaiters.isEmpty else {
             throw MiWearProtocolError.installFailed("Đang cài hoặc đồng bộ, vui lòng chờ hoàn tất.")
         }
         guard !isProbing else {
@@ -589,16 +620,15 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         let md5 = MiWearCrypto.md5(data)
         log("Chuẩn bị cài \(meta.packageName) v\(meta.versionCode) (\(data.count)B, MD5=\(MiWearCrypto.hexString(md5))) [mode=\(activeCipherMode?.rawValue ?? "?")]...")
 
-        // 1. 20/1 PrepareInstall (match Band11PhotoVault: accept any type=20 reply & inspect approval cmd/status)
-        try sendEncryptedProtobuf(MiWearProtobuf.buildPrepareInstall(
-            packageName: meta.packageName,
-            versionCode: meta.versionCode,
-            size: size
-        ), label: "PrepareInstall")
+        // Register before transmitting so an immediate approval is retained.
         let prepResp: MiWearParsedPacket
         do {
-            prepResp = try await packetWaiter.wait(timeoutSeconds: 6.0, description: "PrepareInstall (20/1)") { pkt in
-                pkt.type == MiWearProtobuf.CommandType.thirdPartyApp
+            prepResp = try await packetWaiter.wait(timeoutSeconds: 6.0, description: "PrepareInstall (20/1)", sending: {
+                try self.sendEncryptedProtobuf(MiWearProtobuf.buildPrepareInstall(
+                    packageName: meta.packageName, versionCode: meta.versionCode, size: size
+                ), label: "PrepareInstall")
+            }) { pkt in
+                pkt.type == MiWearProtobuf.CommandType.thirdPartyApp && pkt.subtype == 1
             }
         } catch {
             if sessionHijackDetected {
@@ -618,14 +648,20 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
 
         // 2. 22/0 DataUploadRequest (type=64)
         installStatusText = "Đang thương lượng truyền tệp (DataUpload)..."
-        try sendEncryptedProtobuf(MiWearProtobuf.buildDataUploadRequest(md5sum: md5, size: size, uploadType: 64), label: "DataUploadReq")
-        let uploadResp = try await packetWaiter.wait(timeoutSeconds: 6.0, description: "DataUploadAck (22/0)") { pkt in
-            pkt.type == MiWearProtobuf.CommandType.dataUpload
+        let uploadResp = try await packetWaiter.wait(timeoutSeconds: 6.0, description: "DataUploadAck (22/0)", sending: {
+            try self.sendEncryptedProtobuf(MiWearProtobuf.buildDataUploadRequest(md5sum: md5, size: size, uploadType: 64), label: "DataUploadReq")
+        }) { pkt in
+            pkt.type == MiWearProtobuf.CommandType.dataUpload && MiWearProtobuf.parseDataUploadAck(pkt) != nil
         }
         log("RX DataUploadAck: \(MiWearInstallSupport.describe(uploadResp))")
-        let ack = MiWearProtobuf.parseDataUploadAck(uploadResp)
-        let resumePos = Int(ack?.resumePosition ?? 0)
-        log("DataUpload sẵn sàng: resume=\(resumePos), suggestedChunk=\(ack?.chunkSize ?? 880)")
+        guard let ack = MiWearProtobuf.parseDataUploadAck(uploadResp), ack.status == 0 else {
+            throw MiWearProtocolError.installFailed("Vòng chưa chấp nhận truyền gói BandNotes.")
+        }
+        let resumePos = Int(ack.resumePosition)
+        guard resumePos <= data.count else {
+            throw MiWearProtocolError.installFailed("Vị trí tiếp tục truyền gói không hợp lệ.")
+        }
+        log("DataUpload sẵn sàng: resume=\(resumePos), suggestedChunk=\(ack.chunkSize)")
 
         // 3. Wrap ENTIRE remaining file into ONE Mass Block [0x00, 0x40] & send on Ch2 PLAIN (op=1)
         let massBlock = MiWearInstallSupport.buildMassDataBlock(fileData: data, md5sum: md5, resumeOffset: resumePos)
