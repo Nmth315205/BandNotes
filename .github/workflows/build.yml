@@ -2,6 +2,16 @@ name: Band 9 watchface launcher
 
 on:
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: Standard macOS runner (choose another image if hosted capacity is unavailable)
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-26-intel
+          - macos-15
+          - macos-26
 
 permissions:
   contents: read
@@ -25,7 +35,8 @@ jobs:
   build-ios:
     name: Build & Test iOS (.ipa)
     needs: menu-tests
-    runs-on: macos-15
+    runs-on: ${{ inputs.macos_runner || 'macos-15-intel' }}
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
