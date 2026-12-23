@@ -8,9 +8,19 @@ permissions:
   actions: read
 
 jobs:
+  menu-tests:
+    name: Launcher menu logic tests (Swift)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - run: python3 scripts/launcher_menu_swift_package.py "$RUNNER_TEMP/BandNotesMenuTests"
+      - run: swift test --package-path "$RUNNER_TEMP/BandNotesMenuTests"
+
   build-ios:
     name: Build & Test iOS (.ipa)
-    runs-on: macos-latest
+    needs: menu-tests
+    runs-on: macos-26-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
