@@ -1,0 +1,76 @@
+# BandNotes Band 9 watchface launcher (iPhone 1.1.6)
+
+The user approved a watchface button as an alternative to a native launcher
+icon. Keep the existing iPhone bond and working v8 RPK. No Android companion
+mode, re-pairing, factory reset or firmware changes are needed by this design.
+The Android BLE experiment failed on the user's M2345B1 / 2.3.98; this build
+always uses the previously working iOS companion metadata, even after upgrading
+from an enabled 1.1.5 preference.
+
+## What is implemented
+
+- An original 192x490 Lua watchface, EasyFace DeviceType 366, ID `366231226`,
+  version `65536`. It displays a clock and one short-tap button.
+- The button requests `am start com.band11.notes` using the documented Vela
+  Activity Manager shell command. It makes no shell calls at load time, accepts
+  no arbitrary command or package input, and writes no files or system state.
+- Images render text without depending on firmware font hooks. Long presses
+  bubble to the native watchface picker. Dataman subscriptions pause/resume.
+- Firmware-specific launch support remains unverified. If the call fails, the
+  watchface displays WF-01 rather than trying guessed commands or native hooks.
+- The iPhone installs only the bundled face with a matching header and SHA-256,
+  only on model M2345B1 with an iOS companion session. It shares the resource
+  transfer lock with QuickApp install and note sync.
+- Installation uses standard WatchFace 4/4, Mass file type 16 and result 4/5
+  (`2` means success). It reads the watchface registry before and after, checks
+  the new ID and retention of old IDs, and never sends delete or re-pair commands.
+- The old menu-add and Android trial controls are removed from the UI. Existing
+  menu backup restoration remains available if a backup exists.
+
+This does not restore a native app-menu icon or prove the physical launcher
+works. Acknowledged installation is reported separately from a successful tap.
+
+## Build and validation
+
+Run `band9-watchface/build.py --output <scratch> --compiler <Compiler.exe>` on
+Windows with Pillow and Segoe UI. Standard Gen2 metadata fields (ID at 40 and
+version at 4) are set for this original face after compilation. No signatures,
+firmware or compiler binaries are modified.
+
+Compiler source: https://github.com/m0tral/EasyFace/releases/tag/v4.51
+
+Compiler ZIP SHA-256:
+`70d4ee7a6f3595ac6c9a436b55798e5aa229c50542c89d49689a87a74a534d1e`
+
+The output face SHA-256 is pinned in BandNotesWatchface.swift. If rebuilt bytes
+change, inspect the new output and update the pin together with the resource.
+The compiler itself is not included in this repository.
+
+The Lua event tests use lupa with os.execute replaced before loading production
+Lua; no host commands run. Swift tests check protocol layouts, response codes,
+resource integrity, metadata validation and RPK transfer compatibility. They do
+not emulate the physical Band 9.
+
+## Device check
+
+1. Install iPhone 1.1.6 over the current app with the same signing identity.
+2. Keep the watch paired with iPhone. Close Mi Fitness temporarily to free the
+   active app connection; use BandNotes' saved-device quick connection.
+3. Press Cài mặt đồng hồ có nút mở BandNotes. Wait for the registry confirmation.
+4. On the band, long-press the current face and select BandNotes. Short-tap the
+   button. Report whether the reader opens or WF-01 appears.
+5. Reopen Mi Fitness and repeat the tap. Check after disconnect/reconnect and
+   after reboot. These persistence cases are not yet verified.
+6. To remove the visual change, select another watchface using the system
+   picker. Never reset or re-pair just to test this feature.
+
+## References
+
+- Band 9 Lua layout and event example:
+  https://github.com/m0tral/MiWatchLuaWatchfaces/tree/master/MiBand9
+- Community Vela Activity Manager command reference:
+  https://github.com/FangAiden/Vela_Application_Documentation/blob/main/docs-shell/runtimes-and-media.md
+- WatchFace wire definitions:
+  https://github.com/AstralSightStudios/AstroBox-NG-Module-Pb/blob/main/protos/xiaomi/wear_watch_face.proto
+- Prior Band 9 iOS watchface-launcher report (older firmware, not validation of
+  this build): https://www.bandbbs.cn/threads/12213/

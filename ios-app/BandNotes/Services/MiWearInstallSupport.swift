@@ -24,7 +24,7 @@ public enum MiWearInstallSupport {
     }
 
     // MARK: - Mass Data Block (Single [0x00, 0x40] block wrapping entire file)
-    public static func buildMassDataBlock(fileData: Data, md5sum: Data? = nil, resumeOffset: Int = 0) -> Data {
+    public static func buildMassDataBlock(fileData: Data, md5sum: Data? = nil, resumeOffset: Int = 0, uploadType: UInt8 = 0x40) -> Data {
         let fullMD5 = md5sum ?? MiWearCrypto.md5(fileData)
         let slice = resumeOffset > 0 && resumeOffset < fileData.count
             ? Data(fileData.dropFirst(resumeOffset))
@@ -33,7 +33,7 @@ public enum MiWearInstallSupport {
 
         var block = Data(capacity: 2 + 16 + 4 + slice.count + 4)
         block.append(0x00)
-        block.append(0x40)
+        block.append(uploadType)
         block.append(fullMD5)
         block.append(UInt8(payloadLen & 0xFF))
         block.append(UInt8((payloadLen >> 8) & 0xFF))

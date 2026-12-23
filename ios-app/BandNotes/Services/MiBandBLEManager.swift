@@ -62,6 +62,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     @Published public var installProgress: Double = 0
     @Published public var installStatusText: String = ""
     @Published public var isInstallingRpk: Bool = false
+    @Published public private(set) var isInstallingWatchface = false
     @Published public var logs: [String] = []
     @Published public private(set) var activeCompanionProfile: MiWearCompanionProfile?
     @Published private var companionSettingsRevision = 0
@@ -443,8 +444,10 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         phoneProofInput.append(watchNonce)
         let encryptedNonces = MiWearCrypto.hmacSHA256(key: keys.encKey, message: phoneProofInput)
 
-        guard let deviceID = activePeripheral?.identifier else { throw MiWearProtocolError.notConnected }
-        let companionProfile = companionProfiles.profile(for: deviceID)
+        guard activePeripheral != nil else { throw MiWearProtocolError.notConnected }
+        // The Android BLE trial failed on Band 9 2.3.98. Retain the working
+        // iOS companion profile, including when upgrading from the trial build.
+        let companionProfile: MiWearCompanionProfile = .ios
         let devInfoProto = MiWearProtobuf.buildAuthDeviceInfo(phoneModel: "iPhone", apiLevel: 18.0,
                                                             region: region, companionProfile: companionProfile)
         let encryptedDevInfo = MiWearCrypto.aes128CCMEncrypt(
@@ -760,6 +763,111 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     }
 
     // MARK: - Native launcher menu, separate from the installed RPK registry
+    private func readWatchfaces(generation: UUID) async throws -> [BandNotesWatchface.Item] {
+        try requireMenuSession(generation)
+        let packet = try await packetWaiter.wait(timeoutSeconds: 6, description: "Danh sách mặt đồng hồ (4/0)", sending: {
+            try self.sendEncryptedProtobuf(BandNotesWatchface.command(0), label: "GetWatchfaces")
+        }) { $0.type == 4 && $0.subtype == 0 }
+        try requireMenuSession(generation)
+        guard let list = BandNotesWatchface.installed(packet) else {
+            throw MiWearProtocolError.installFailed("Không đọc được danh sách mặt đồng hồ; chưa cài mặt mới.")
+        }
+        log("[Watchface] Danh sách: \(list.map { $0.id + ":" + $0.name })")
+        return list
+    }
+
+    public func installBandNotesWatchface() async throws -> String {
+        guard connectionState.isReady else { throw MiWearProtocolError.notConnected }
+        guard deviceInfo?.model == "M2345B1", activeCompanionProfile == .ios else {
+            throw MiWearProtocolError.installFailed("Gói mặt đồng hồ này chỉ dành cho Band 9 M2345B1, kết nối bằng chế độ iOS.")
+        }
+        guard !isInstallingRpk, !isProbing, !isUpdatingAppMenu, !isSynchronizingNotes,
+              interconnectWaiters.isEmpty else {
+            throw MiWearProtocolError.installFailed("Đang cài hoặc đồng bộ; hãy đợi hoàn tất.")
+        }
+        guard let url = Bundle.main.url(forResource: "BandNotes-Band9-launcher", withExtension: "face") else {
+            throw MiWearProtocolError.installFailed("Bản iPhone thiếu mặt đồng hồ BandNotes tích hợp.")
+        }
+        let data = try Data(contentsOf: url)
+        guard BandNotesWatchface.hasExpectedHeader(data),
+              MiWearCrypto.hexString(MiWearCrypto.sha256(data)) == BandNotesWatchface.sha256 else {
+            throw MiWearProtocolError.installFailed("Mặt đồng hồ tích hợp không khớp bản đã kiểm tra; chưa truyền tệp.")
+        }
+        // Share the resource-transfer lock with RPK installation and auto-sync.
+        isInstallingRpk = true
+        isInstallingWatchface = true
+        installProgress = 0
+        installStatusText = "Đang kiểm tra gói BandNotes và danh sách mặt đồng hồ..."
+        defer {
+            isInstallingWatchface = false
+            isInstallingRpk = false
+            installStatusText = ""
+        }
+        let generation = sessionGeneration
+        let apps = try await refreshInstalledApps()
+        try requireMenuSession(generation)
+        guard apps.contains(where: { $0.packageName == Self.targetPackageName }) else {
+            throw MiWearProtocolError.installFailed("Vòng chưa có BandNotes. Cần cài và đồng bộ ghi chú trước khi dùng nút trên mặt đồng hồ.")
+        }
+        let previous = try await readWatchfaces(generation: generation)
+        if let existing = previous.first(where: { $0.id == BandNotesWatchface.id }) {
+            guard existing.name.localizedCaseInsensitiveContains("BandNotes") else {
+                throw MiWearProtocolError.installFailed("ID mặt BandNotes đang thuộc mặt khác; chưa cài để tránh ghi đè.")
+            }
+            return "Mặt BandNotes đã có trên vòng. Giữ lâu mặt đồng hồ hiện tại, vuốt chọn BandNotes rồi chạm nút MỞ BANDNOTES."
+        }
+        log("[Watchface] Chuẩn bị cài mặt BandNotes \(BandNotesWatchface.id), \(data.count)B; giữ nguyên ghép đôi iPhone.")
+        let prep = try await packetWaiter.wait(timeoutSeconds: 8, description: "Chuẩn bị cài mặt đồng hồ (4/4)", sending: {
+            try self.sendEncryptedProtobuf(BandNotesWatchface.prepare(size: UInt32(data.count)), label: "PrepareBandNotesWatchface")
+        }) { $0.type == 4 && $0.subtype == 4 }
+        try requireMenuSession(generation)
+        guard let status = BandNotesWatchface.prepareStatus(prep), status == 0 else {
+            throw MiWearProtocolError.installFailed("Vòng chưa cho phép cài mặt đồng hồ (\(MiWearInstallSupport.describe(prep))).")
+        }
+        let md5 = MiWearCrypto.md5(data)
+        let reply = try await packetWaiter.wait(timeoutSeconds: 8, description: "Truyền mặt đồng hồ (22/0)", sending: {
+            try self.sendEncryptedProtobuf(MiWearProtobuf.buildDataUploadRequest(md5sum: md5, size: UInt32(data.count), uploadType: 16), label: "UploadBandNotesWatchface")
+        }) { $0.type == 22 && MiWearProtobuf.parseDataUploadAck($0) != nil }
+        try requireMenuSession(generation)
+        guard let ack = MiWearProtobuf.parseDataUploadAck(reply), ack.status == 0,
+              UInt64(ack.resumePosition) < UInt64(data.count) else {
+            throw MiWearProtocolError.installFailed("Vòng chưa chấp nhận truyền mặt đồng hồ; chưa báo cài thành công.")
+        }
+        let resultTask = Task {
+            try await self.packetWaiter.wait(timeoutSeconds: 45, description: "Kết quả cài mặt đồng hồ (4/5)") {
+                BandNotesWatchface.installResult($0)?.id == BandNotesWatchface.id
+            }
+        }
+        defer { resultTask.cancel() }
+        let block = MiWearInstallSupport.buildMassDataBlock(fileData: data, md5sum: md5,
+                                                           resumeOffset: Int(ack.resumePosition), uploadType: 0x10)
+        let fragments = MiWearInstallSupport.fragmentMassBlock(block)
+        for (index, fragment) in fragments.enumerated() {
+            try Task.checkCancellation()
+            try requireMenuSession(generation)
+            let frame = txCodec.encodeDataFrame(channel: .mass, opcode: .plain, payload: fragment)
+            writeRawFrame(frame, label: "WatchfaceMass(\(index + 1)/\(fragments.count))", logVerbose: index == 0)
+            installProgress = Double(index + 1) / Double(fragments.count)
+            installStatusText = "Đang cài mặt đồng hồ BandNotes: \(Int(installProgress * 100))%"
+            try await Task.sleep(nanoseconds: 70_000_000)
+        }
+        installStatusText = "Đang chờ vòng xác nhận mặt đồng hồ..."
+        let resultPacket = try await resultTask.value
+        try requireMenuSession(generation)
+        guard let result = BandNotesWatchface.installResult(resultPacket), result.code == 2 || result.code == 3 else {
+            throw MiWearProtocolError.installFailed("Vòng báo cài mặt đồng hồ chưa thành công (\(MiWearInstallSupport.describe(resultPacket))).")
+        }
+        log("[Watchface] InstallResult id=\(BandNotesWatchface.id), code=\(result.code)")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let installed = try await readWatchfaces(generation: generation)
+        guard installed.contains(where: { $0.id == BandNotesWatchface.id }),
+              Set(previous.map(\.id)).isSubset(of: Set(installed.map(\.id))) else {
+            throw MiWearProtocolError.installFailed("Danh sách sau cài chưa xác nhận mặt BandNotes và các mặt cũ. Hãy chia sẻ nhật ký.")
+        }
+        log("[Watchface] Đã xác nhận mặt BandNotes trong danh sách; nút mở trên firmware cần người dùng kiểm tra.")
+        return "Đã thấy mặt BandNotes trong danh sách của vòng. Giữ lâu mặt đồng hồ hiện tại, vuốt chọn BandNotes rồi chạm MỞ BANDNOTES. Nếu hiện WF-01, gửi lại mã đó; chưa xác nhận được chức năng mở trên firmware này."
+    }
+
     private var launcherBackupKey: String? {
         activePeripheral.map { "BandNotes.launcherBackup." + $0.identifier.uuidString }
     }
@@ -770,8 +878,8 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     }
 
     public var launcherMenuReport: String {
-        "BandNotes menu build 1.1.5\nModel: \(deviceInfo?.model ?? connectedPeripheralName)\nFirmware: \(deviceInfo?.firmware ?? "?")\nCompanion: \(activeCompanionProfile?.label ?? "Chưa kết nối")\n"
-            + logs.reversed().filter { $0.contains("[Menu]") || $0.contains("[PhoneProfile]") }.joined(separator: "\n")
+        "BandNotes build 1.1.6\nModel: \(deviceInfo?.model ?? connectedPeripheralName)\nFirmware: \(deviceInfo?.firmware ?? "?")\nCompanion: \(activeCompanionProfile?.label ?? "Chưa kết nối")\n"
+            + logs.reversed().filter { $0.contains("[Menu]") || $0.contains("[PhoneProfile]") || $0.contains("[Watchface]") }.joined(separator: "\n")
     }
 
     private func requireMenuSession(_ generation: UUID) throws {

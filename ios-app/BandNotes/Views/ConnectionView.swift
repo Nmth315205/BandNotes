@@ -243,30 +243,24 @@ public struct ConnectionView: View {
     }
 
     private var launcherMenuSection: some View {
-        Section("BandNotes trong danh sách ứng dụng") {
-            Toggle("Tương thích menu Band 9 (thử nghiệm)", isOn: Binding(
-                get: { ble.usesBand9MenuProfile(deviceID: repo.bandProfile.peripheralID) },
-                set: { ble.setBand9MenuProfile($0, deviceID: repo.bandProfile.peripheralID) }
-            ))
-            .disabled(!ble.canChangeCompanionProfile || UUID(uuidString: repo.bandProfile.peripheralID) == nil)
-
-            Text("Ngắt kết nối trong app trước khi đổi. Tùy chọn chỉ áp dụng cho vòng đã lưu, khai báo loại điện thoại Android để thử giữ mục QuickApp. Sau đó kết nối nhanh lại bằng BandNotes; không chọn ‘Kết nối điện thoại mới’ trên vòng.")
-                .font(.caption).foregroundColor(.secondary)
-            Text("Mi Fitness có thể ẩn mục lại khi tự kết nối. Chế độ này chưa được kiểm chứng trên Band 9 của bạn và có thể ảnh hưởng thông báo từ iPhone. Tắt tùy chọn rồi kết nối lại để trở về iOS.")
-                .font(.caption).foregroundColor(.secondary)
-
+        Section("Nút mở BandNotes trên mặt đồng hồ Band 9") {
             Button {
                 Task {
-                    do { alertMessage = try await ble.showBandNotesInLauncher() }
+                    do { alertMessage = try await ble.installBandNotesWatchface() }
                     catch { alertMessage = error.localizedDescription }
                 }
             } label: {
-                Label("Hiện BandNotes trên vòng", systemImage: "square.grid.2x2")
+                Label("Cài mặt đồng hồ có nút mở BandNotes", systemImage: "clock.badge.checkmark")
             }
-            .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || syncEngine.isSyncing || ble.isUpdatingAppMenu)
+            .disabled(!ble.connectionState.isReady || ble.deviceInfo?.model != "M2345B1" || ble.isProbing || ble.isInstallingRpk || syncEngine.isSyncing || ble.isUpdatingAppMenu)
 
-            if ble.isUpdatingAppMenu {
-                ProgressView("Đang kiểm tra danh sách trên vòng...")
+            Text("Giữ nguyên ghép đôi iPhone. Sau khi cài, giữ lâu mặt đồng hồ trên vòng, chọn BandNotes rồi chạm MỞ BANDNOTES. Không cần chọn ‘Kết nối điện thoại mới’.")
+                .font(.caption).foregroundColor(.secondary)
+            Text("Đây là mặt đồng hồ thử nghiệm cho Band 9 M2345B1, không tạo mục trong menu hệ thống. Nếu nút chưa mở được ứng dụng, mặt sẽ hiện mã WF-01; chức năng trên firmware 2.3.98 vẫn cần kiểm tra thực tế.")
+                .font(.caption).foregroundColor(.secondary)
+            if ble.isInstallingWatchface {
+                ProgressView(value: ble.installProgress)
+                Text(ble.installStatusText).font(.caption)
             }
             if ble.hasLauncherMenuBackup {
                 Button("Khôi phục danh sách trước đó") {
@@ -278,7 +272,7 @@ public struct ConnectionView: View {
                 .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || syncEngine.isSyncing || ble.isUpdatingAppMenu)
             }
             ShareLink(item: ble.launcherMenuReport) {
-                Label("Chia sẻ nhật ký danh sách ứng dụng", systemImage: "square.and.arrow.up")
+                Label("Chia sẻ nhật ký mặt đồng hồ / ứng dụng", systemImage: "square.and.arrow.up")
             }
         }
     }
@@ -309,7 +303,7 @@ public struct ConnectionView: View {
             }
             .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || ble.isUpdatingAppMenu || ble.supportsThirdPartyApp == false)
 
-            if ble.isInstallingRpk {
+            if ble.isInstallingRpk && !ble.isInstallingWatchface {
                 VStack(alignment: .leading, spacing: 4) {
                     ProgressView(value: ble.installProgress)
                     Text(ble.installStatusText.isEmpty

@@ -1,4 +1,4 @@
-name: Band 9 companion profile
+name: Band 9 watchface launcher
 
 on:
   workflow_dispatch:
@@ -16,6 +16,11 @@ jobs:
       - run: swift --version
       - run: python3 scripts/launcher_menu_swift_package.py "$RUNNER_TEMP/BandNotesMenuTests"
       - run: swift test --package-path "$RUNNER_TEMP/BandNotesMenuTests"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install lupa==2.9
+      - run: python band9-watchface/test_launcher.py
 
   build-ios:
     name: Build & Test iOS (.ipa)
