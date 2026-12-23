@@ -63,6 +63,30 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     @Published public var installStatusText: String = ""
     @Published public var isInstallingRpk: Bool = false
     @Published public var logs: [String] = []
+    @Published public private(set) var activeCompanionProfile: MiWearCompanionProfile?
+    @Published private var companionSettingsRevision = 0
+    private let companionProfiles = CompanionProfilePreferences()
+
+    public var canChangeCompanionProfile: Bool {
+        guard connectOperation == nil, !isInstallingRpk, !isSynchronizingNotes,
+              !isProbing, !isUpdatingAppMenu else { return false }
+        switch connectionState {
+        case .disconnected, .scanning, .failed: return true
+        default: return false
+        }
+    }
+
+    public func usesBand9MenuProfile(deviceID: String) -> Bool {
+        guard let id = UUID(uuidString: deviceID) else { return false }
+        return companionProfiles.profile(for: id) == .android
+    }
+
+    public func setBand9MenuProfile(_ enabled: Bool, deviceID: String) {
+        guard canChangeCompanionProfile, let id = UUID(uuidString: deviceID) else { return }
+        companionProfiles.set(enabled ? .android : .ios, for: id)
+        companionSettingsRevision += 1
+        log("[PhoneProfile] Đã lưu chế độ \(enabled ? "tương thích Android" : "iOS") cho vòng đã chọn; áp dụng ở lần kết nối tiếp theo.")
+    }
 
     private var centralManager: CBCentralManager!
     private var peripheralsById: [UUID: CBPeripheral] = [:]
@@ -291,6 +315,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         packetWaiter.cancelAll()
         cancelAllInterconnectWaiters(error: CancellationError())
         sessionKeys = nil
+        activeCompanionProfile = nil
         activeCipherMode = nil
         rxCipherMode = nil
         watchHMACVerified = nil
@@ -418,7 +443,10 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         phoneProofInput.append(watchNonce)
         let encryptedNonces = MiWearCrypto.hmacSHA256(key: keys.encKey, message: phoneProofInput)
 
-        let devInfoProto = MiWearProtobuf.buildAuthDeviceInfo(phoneModel: "iPhone", apiLevel: 18.0, region: region)
+        guard let deviceID = activePeripheral?.identifier else { throw MiWearProtocolError.notConnected }
+        let companionProfile = companionProfiles.profile(for: deviceID)
+        let devInfoProto = MiWearProtobuf.buildAuthDeviceInfo(phoneModel: "iPhone", apiLevel: 18.0,
+                                                            region: region, companionProfile: companionProfile)
         let encryptedDevInfo = MiWearCrypto.aes128CCMEncrypt(
             plaintext: devInfoProto,
             key: keys.encKey,
@@ -431,7 +459,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             variant: matchedVariant
         )
 
-        log("TX Auth Step 3 [\(matchedVariant.rawValue)]: deviceType=iOS(1), \(encryptedDevInfo.count)B...")
+        log("[PhoneProfile] TX Auth Step 3 [\(matchedVariant.rawValue)]: deviceType=\(companionProfile.rawValue) (\(companionProfile.label)), \(encryptedDevInfo.count)B...")
         sendPlainProtobuf(step3, label: "AuthStep3")
         let step3Result = try await packetWaiter.wait(timeoutSeconds: 6.0, description: "Auth Step 3") { pkt in
             pkt.type == MiWearProtobuf.CommandType.account && pkt.subtype == 27
@@ -441,6 +469,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         if let st = status, st != 0 && st != 1 {
             throw MiWearProtocolError.authFailed("Band từ chối Step 3 (status=\(st) — hãy kiểm tra lại AuthKey).")
         }
+        activeCompanionProfile = companionProfile
     }
 
     // MARK: - Post-Auth Cipher Probe & App List (Band 9 / 10 / 11 & Vela Watches)
@@ -741,8 +770,8 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     }
 
     public var launcherMenuReport: String {
-        "BandNotes menu build 1.1.4\nModel: \(deviceInfo?.model ?? connectedPeripheralName)\nFirmware: \(deviceInfo?.firmware ?? "?")\n"
-            + logs.reversed().filter { $0.contains("[Menu]") }.joined(separator: "\n")
+        "BandNotes menu build 1.1.5\nModel: \(deviceInfo?.model ?? connectedPeripheralName)\nFirmware: \(deviceInfo?.firmware ?? "?")\nCompanion: \(activeCompanionProfile?.label ?? "Chưa kết nối")\n"
+            + logs.reversed().filter { $0.contains("[Menu]") || $0.contains("[PhoneProfile]") }.joined(separator: "\n")
     }
 
     private func requireMenuSession(_ generation: UUID) throws {

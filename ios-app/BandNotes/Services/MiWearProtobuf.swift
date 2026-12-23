@@ -219,11 +219,13 @@ public enum MiWearProtobuf {
     public static func buildAuthDeviceInfo(
         phoneModel: String = "iPhone",
         apiLevel: Float = 18.0,
-        region: String = "CN"
+        region: String = "CN",
+        companionProfile: MiWearCompanionProfile = .ios
     ) -> Data {
-        // CRITICAL: device_type MUST be 1 (iOS) and api_level MUST be IEEE 754 float (wireType=5).
+        // Default remains iOS. Band 9 menu compatibility is explicitly opted in
+        // per peripheral. api_level remains IEEE 754 float (wireType=5).
         var w = ProtoWriter()
-        w.writeUInt32(field: 1, value: 1)
+        w.writeUInt32(field: 1, value: companionProfile.rawValue)
         w.writeFloat(field: 2, value: apiLevel)
         w.writeString(field: 3, value: phoneModel)
         w.writeUInt32(field: 4, value: 224)

@@ -1,4 +1,4 @@
-name: Band 9 launcher menu
+name: Band 9 companion profile
 
 on:
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   menu-tests:
-    name: Launcher menu logic tests (Swift)
+    name: Menu and companion profile tests (Swift)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

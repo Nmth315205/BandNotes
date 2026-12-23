@@ -78,6 +78,9 @@ public struct ConnectionView: View {
                 LabeledContent("Model", value: info.model)
                 LabeledContent("Firmware", value: info.firmware)
             }
+            if let profile = ble.activeCompanionProfile {
+                LabeledContent("Chế độ điện thoại", value: profile.label)
+            }
             if ble.isProbing {
                 HStack(spacing: 8) {
                     ProgressView()
@@ -241,6 +244,17 @@ public struct ConnectionView: View {
 
     private var launcherMenuSection: some View {
         Section("BandNotes trong danh sách ứng dụng") {
+            Toggle("Tương thích menu Band 9 (thử nghiệm)", isOn: Binding(
+                get: { ble.usesBand9MenuProfile(deviceID: repo.bandProfile.peripheralID) },
+                set: { ble.setBand9MenuProfile($0, deviceID: repo.bandProfile.peripheralID) }
+            ))
+            .disabled(!ble.canChangeCompanionProfile || UUID(uuidString: repo.bandProfile.peripheralID) == nil)
+
+            Text("Ngắt kết nối trong app trước khi đổi. Tùy chọn chỉ áp dụng cho vòng đã lưu, khai báo loại điện thoại Android để thử giữ mục QuickApp. Sau đó kết nối nhanh lại bằng BandNotes; không chọn ‘Kết nối điện thoại mới’ trên vòng.")
+                .font(.caption).foregroundColor(.secondary)
+            Text("Mi Fitness có thể ẩn mục lại khi tự kết nối. Chế độ này chưa được kiểm chứng trên Band 9 của bạn và có thể ảnh hưởng thông báo từ iPhone. Tắt tùy chọn rồi kết nối lại để trở về iOS.")
+                .font(.caption).foregroundColor(.secondary)
+
             Button {
                 Task {
                     do { alertMessage = try await ble.showBandNotesInLauncher() }
