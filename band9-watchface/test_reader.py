@@ -9,7 +9,7 @@ from test_launcher import HOST
 SOURCE = (Path(__file__).parent / 'reader.lua').read_text(encoding='utf-8')
 
 class ReaderTests(unittest.TestCase):
-    def host(self, manifest='BNR1\n2\n2\n1\n'):
+    def host(self, manifest='BNR1\n2\n2\n1\n', io_override=None):
         lua = LuaRuntime(unpack_returned_tuples=True)
         lua.execute(HOST.replace('CLICKABLE=3','CLICKABLE=3, HIDDEN=4'))
         lua.globals().manifest = manifest
@@ -28,6 +28,7 @@ class ReaderTests(unittest.TestCase):
             error('button missing')
           end
         ''')
+        if io_override: lua.execute(io_override)
         lua.execute(SOURCE)
         return lua
 
@@ -63,6 +64,14 @@ class ReaderTests(unittest.TestCase):
                 self.assertTrue(g.objects[4].flags[4])
                 g.tap(2);self.assertIsNone(g.objects[2].flags[4])
                 self.assertEqual(len(g.calls),0)
+
+    def test_missing_or_unreadable_manifest_does_not_break_clock_or_navigation(self):
+        for override in ["io=nil", "io.open=function() return nil end", "io.open=function() error('unavailable') end",
+                         "io.open=function() return {read=function() error('read failed') end,close=function() end} end"]:
+            with self.subTest(override=override):
+                lua=self.host(io_override=override);g=lua.globals()
+                g.tap(1);g.tap(3);self.assertTrue(g.objects[4].flags[4])
+                g.tap(2);self.assertIsNone(g.objects[2].flags[4])
 
     def test_long_press_bubbles_and_images_do_not_capture_buttons(self):
         lua=self.host()

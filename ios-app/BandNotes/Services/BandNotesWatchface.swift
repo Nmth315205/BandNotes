@@ -5,7 +5,7 @@ import Foundation
 enum BandNotesWatchface {
     static let id = "366241229"
     static let version: UInt64 = 65539
-    static let sha256 = "ad4d41430124d19eb2fcb62010844c007472244955509ff8fcfb7e2b134b5c66"
+    static let sha256 = "d073b6969ff2eb2335e96bfcf772709232b1d24214c6e07ba70efceddb35d433"
 
     struct Item: Equatable {
         let id: String

@@ -23,7 +23,7 @@ enum BandNotesFaceReader {
     // Each range covers UTF-16 characters consumed by CoreText, including newlines.
     // Concatenating page strings must reproduce the entire input exactly.
     static func pages(_ text: String, limit: Int = 40) throws -> [String] {
-        guard text.utf16.count <= 40_000 else { throw Failure.limit }
+        guard limit >= 1, text.utf16.count <= 40_000 else { throw Failure.limit }
         let source = text as NSString
         if source.length == 0 { return [""] }
         let attributed = NSAttributedString(string: text, attributes: bodyAttributes)

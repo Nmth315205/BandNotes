@@ -5,10 +5,15 @@ local dataman = require("dataman")
 local base = SCRIPT_PATH or ""
 local function asset(name) return base .. name .. ".png" end
 local counts = {}
-local file = io.open(base .. "index.dat", "rb")
+local file
+if type(io) == "table" and type(io.open) == "function" then
+    local ok, value = pcall(io.open, base .. "index.dat", "rb")
+    if ok then file = value end
+end
 if file then
-    local text = file:read(4097) or ""
-    file:close()
+    local ok, text = pcall(function() return file:read(4097) end)
+    pcall(function() file:close() end)
+    if not ok or type(text) ~= "string" then text = "" end
     if #text <= 4096 then
         local lines = {}
         for line in text:gmatch("[^\r\n]+") do lines[#lines + 1] = line end

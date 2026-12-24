@@ -38,7 +38,7 @@ close Mi Fitness, connect BandNotes normally, sync, disconnect BandNotes, reopen
 Mi Fitness. Do not reset, unpair or use Connect new phone. Retention after Mi Fitness
 reconnect and a second update of the same face still require user device testing.
 
-Validation includes five production Lua navigation/empty/bounds/lifecycle tests,
+Validation includes six production Lua navigation/empty/bounds/lifecycle tests,
 portable Swift container/protocol tests and iOS CoreText Unicode pagination plus
 real template round-trip tests. Physical validation is pending; the previous v3
 Steps button was verified, but its QuickApp launch route was not supported.

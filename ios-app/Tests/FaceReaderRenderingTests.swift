@@ -13,6 +13,7 @@ final class FaceReaderRenderingTests: XCTestCase {
     }
     func testEmptyTextAndLimitNeverSilentlyTruncate() throws {
         XCTAssertEqual(try BandNotesFaceReader.pages(""),[""])
+        XCTAssertThrowsError(try BandNotesFaceReader.pages("",limit: 0))
         XCTAssertThrowsError(try BandNotesFaceReader.pages(String(repeating: "Dòng dài để lật trang.\n",count: 100),limit: 1))
         XCTAssertThrowsError(try BandNotesFaceReader.pages(String(repeating:"a",count: 40001)))
     }

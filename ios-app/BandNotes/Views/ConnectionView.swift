@@ -464,7 +464,7 @@ public struct ConnectionView: View {
                     authKeyHex: repo.bandProfile.authKeyHex,
                     region: repo.bandProfile.region
                 )
-                if repo.bandProfile.autoSyncEnabled && ble.targetAppRef != nil {
+                if !usesFaceReader && repo.bandProfile.autoSyncEnabled && ble.targetAppRef != nil {
                     onTriggerSync()
                 }
             } catch is CancellationError {
