@@ -11,6 +11,7 @@ import json
 import struct
 import subprocess
 import xml.etree.ElementTree as ET
+from inspect_actions import require_action_at
 
 FACE_ID = "366241228"
 FACE_VERSION = 65538
@@ -77,6 +78,10 @@ def main():
     data = bytearray(result.read_bytes())
     if len(data) < 168 or data[:4] != bytes.fromhex("5aa53412"):
         raise ValueError("Unexpected Gen2 header")
+    # Some compiler versions silently encode unknown names as action 0 while
+    # reporting No Errors. Such a file is not a functional launcher candidate.
+    require_action_at(data, 12, 205)
+    require_action_at(data, 12, 340)
     data[40:58] = FACE_ID.encode("ascii").ljust(18, b"\0")
     struct.pack_into("<I", data, 4, FACE_VERSION)
     result.write_bytes(data)

@@ -1,3 +1,28 @@
+# Device result: v3 native route is zero (not a working launcher)
+
+User tested 1.1.8: Steps opens, BandNotes does not. iPhone sync still opens
+the installed reader. Read-only inspection of our own compiled ordinary Gen2
+resource tables found the target at (12,205): action 0, app 0. The Steps control
+at (12,340): action 0x01330001, app 0. Thus No Errors from the compiler did not
+validate the arbitrary package-name declaration. This is a confirmed packaging
+failure in v3, not evidence of a touch, crypto or pairing failure.
+
+inspect_actions.py reads bounded plain action/element metadata only, based on:
+https://github.com/wsx68696/UnpackMiColorFace/blob/master/Decompiler/FaceV2Decompiler.cs
+build_native.py now rejects zero/missing target actions before accepting the
+result. Checks against the actual v3 artifact reject its broken target, accept
+the user-verified Steps action and reject truncated metadata.
+
+No new IPA is built from this route. The known package-name declaration still
+fails the guard. A real QuickApp route is needed before another device build.
+A historical reference uses installation-order slots, not arbitrary package
+names: https://www.bandbbs.cn/threads/12562/ . Its attachment requires login
+(HTTP 403), so it has not been accessed. A legitimately supplied file could be
+inspected for action metadata without redistributing its artwork or code.
+Its old firmware/reboot behavior does not establish support on 2.3.98.
+
+---
+
 # 1.1.8 native action experiment after WF-02
 
 User verified: 1.1.7 face displays WF-02, reader still opens when syncing
