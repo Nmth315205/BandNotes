@@ -14,7 +14,7 @@ final class WatchfaceProtocolTests: XCTestCase {
         let info = try XCTUnwrap(face.first { $0.number == 6 }?.bytes.flatMap(ProtoReader.parse))
         XCTAssertEqual(info.first { $0.number == 1 }?.bytes, Data(BandNotesWatchface.id.utf8))
         XCTAssertEqual(info.first { $0.number == 2 }?.varint, 56412)
-        XCTAssertEqual(info.first { $0.number == 3 }?.varint, 65538)
+        XCTAssertEqual(info.first { $0.number == 3 }?.varint, 65539)
     }
 
     func testPrepareNeedsExplicitApprovalForExpectedID() throws {
@@ -36,6 +36,24 @@ final class WatchfaceProtocolTests: XCTestCase {
         }
         XCTAssertNil(BandNotesWatchface.prepareStatus(wrong))
         XCTAssertNil(BandNotesWatchface.prepareStatus(try packet(4) { _ in }))
+    }
+
+    func testReaderUpdateUsesNewVersionAndParsesCurrentFace() throws {
+        let request = try XCTUnwrap(MiWearProtobuf.parsePacket(BandNotesWatchface.prepare(size: 100000, version: 1800000000)))
+        let face = try XCTUnwrap(request.firstBytes(field: 6).flatMap(ProtoReader.parse))
+        let info = try XCTUnwrap(face.first { $0.number == 6 }?.bytes.flatMap(ProtoReader.parse))
+        XCTAssertEqual(info.first { $0.number == 3 }?.varint, 1800000000)
+        let response = try packet(0) { face in
+            face.writeMessage(field: 1) { list in
+                list.writeMessage(field: 1) {
+                    $0.writeString(field: 1, value: BandNotesWatchface.id)
+                    $0.writeUInt32(field: 3, value: 1)
+                    $0.writeUInt64(field: 5, value: 1800000000)
+                }
+            }
+        }
+        XCTAssertEqual(BandNotesWatchface.installed(response)?.first?.isCurrent,true)
+        XCTAssertEqual(BandNotesWatchface.installed(response)?.first?.version,1800000000)
     }
 
     func testInstallSuccessIsCodeTwoAndKeepsID() throws {
@@ -60,7 +78,7 @@ final class WatchfaceProtocolTests: XCTestCase {
                         list.writeMessage(field: 1) {
                             $0.writeString(field: 1, value: id)
                             $0.writeString(field: 2, value: "Face " + id)
-                            $0.writeUInt64(field: 5, value: 65538)
+                            $0.writeUInt64(field: 5, value: 65539)
                         }
                     }
                 }
@@ -75,7 +93,7 @@ final class WatchfaceProtocolTests: XCTestCase {
     func testHeaderRejectsWrongIDVersionMagicAndShortFiles() {
         var data = Data(repeating: 0, count: 168)
         data.replaceSubrange(0..<4, with: [0x5a, 0xa5, 0x34, 0x12])
-        data[4] = 2
+        data[4] = 3
         data[6] = 1
         data.replaceSubrange(40..<49, with: Data(BandNotesWatchface.id.utf8))
         XCTAssertTrue(BandNotesWatchface.hasExpectedHeader(data))

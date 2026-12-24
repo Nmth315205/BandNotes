@@ -3,14 +3,15 @@ import Foundation
 // Public Xiaomi WatchFace protocol: type 4, Command.watch_face field 6.
 // This installer accepts only the bundled, original face for model M2345B1.
 enum BandNotesWatchface {
-    static let id = "366241228"
-    static let version: UInt64 = 65538
-    static let sha256 = "82ccaff6d7d58baf103d402980bd08e45c6bb7738e82606aaf13d648f14b2d73"
+    static let id = "366241229"
+    static let version: UInt64 = 65539
+    static let sha256 = "238a46d5bccc08980f4f7cc18992833c5f4573eda1d1f8ff99541fef99e2c99f"
 
     struct Item: Equatable {
         let id: String
         let name: String
         let version: UInt64?
+        var isCurrent: Bool = false
     }
 
     static func command(_ subtype: UInt32, body: ((inout ProtoWriter) -> Void)? = nil) -> Data {
@@ -21,7 +22,7 @@ enum BandNotesWatchface {
         return writer.data
     }
 
-    static func prepare(size: UInt32) -> Data {
+    static func prepare(size: UInt32, version: UInt64 = version) -> Data {
         command(4) { face in
             face.writeMessage(field: 6) { info in
                 info.writeString(field: 1, value: id)
@@ -69,7 +70,8 @@ enum BandNotesWatchface {
                   let name = item.first(where: { $0.number == 1 })?.bytes,
                   let name = String(data: name, encoding: .utf8), !name.isEmpty else { return nil }
             let title = item.first(where: { $0.number == 2 })?.bytes.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            items.append(Item(id: name, name: title, version: item.first(where: { $0.number == 5 })?.varint))
+            items.append(Item(id: name, name: title, version: item.first(where: { $0.number == 5 })?.varint,
+                              isCurrent: item.first(where: { $0.number == 3 })?.varint == 1))
         }
         guard Set(items.map(\.id)).count == items.count else { return nil }
         return items

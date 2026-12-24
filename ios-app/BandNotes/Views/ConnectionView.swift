@@ -8,6 +8,7 @@ public struct ConnectionView: View {
     @ObservedObject public var syncEngine: BandSyncEngine
     public let onTriggerSync: () -> Void
 
+    @AppStorage("BandNotes.faceReaderMode") private var usesFaceReader = true
     @State private var isScanningAuthKey = false
     @State private var connectTask: Task<Void, Never>?
     @State private var extractedCredentials: [ExtractedBandCredential] = []
@@ -243,20 +244,22 @@ public struct ConnectionView: View {
     }
 
     private var launcherMenuSection: some View {
-        Section("Nút mở BandNotes trên mặt đồng hồ Band 9") {
+        Section("Đọc ghi chú trong mặt đồng hồ Band 9") {
             Button {
                 Task {
-                    do { alertMessage = try await ble.installBandNotesWatchface() }
+                    do { alertMessage = try await ble.installBandNotesWatchface(notes: repo.syncEnabledNotes) }
                     catch { alertMessage = error.localizedDescription }
                 }
             } label: {
-                Label("Cài mặt đồng hồ có nút mở BandNotes", systemImage: "clock.badge.checkmark")
+                Label("Đồng bộ ghi chú vào mặt đồng hồ", systemImage: "clock.badge.checkmark")
             }
-            .disabled(!ble.connectionState.isReady || ble.deviceInfo?.model != "M2345B1" || ble.isProbing || ble.isInstallingRpk || syncEngine.isSyncing || ble.isUpdatingAppMenu)
+            .disabled(!ble.connectionState.isReady || ble.deviceInfo?.model != "M2345B1" || ble.isProbing || ble.isInstallingRpk || syncEngine.isSyncing || ble.isInstallingRpk || ble.isUpdatingAppMenu)
 
-            Text("Giữ nguyên ghép đôi iPhone. Sau khi cài, giữ lâu mặt đồng hồ trên vòng, chọn BandNotes rồi chạm MỞ BANDNOTES. Không cần chọn ‘Kết nối điện thoại mới’.")
+            Toggle("Dùng bộ đọc trong mặt đồng hồ", isOn: $usesFaceReader)
+                .disabled(ble.isInstallingRpk || syncEngine.isSyncing)
+            Text("Bật ‘Lên Band’ ở các bài cần đọc, rồi bấm đồng bộ. Trên vòng chọn BandNotes Reader → ĐỌC GHI CHÚ. Đọc được khi ngoại tuyến; sửa bài xong cần bấm đồng bộ lại. Tối đa 10 bài, 40 trang và 420 KB; nội dung quá giới hạn sẽ được báo trước khi truyền.")
                 .font(.caption).foregroundColor(.secondary)
-            Text("Mặt BandNotes v3 thử nghiệm nút mở app cho Band 9 M2345B1, tạm thời không hiển thị giờ. Nếu BandNotes chưa mở, thử nút BƯỚC CHÂN và báo kết quả cả hai nút. Chức năng trên firmware 2.3.98 cần kiểm tra thực tế.")
+            Text("Giữ nguyên ghép đôi iPhone. Khi truyền, tạm đóng Mi Fitness để nhường Bluetooth, rồi mở lại dùng bình thường. Không chọn ‘Kết nối điện thoại mới’. Lần đầu cần kiểm tra chuyển trang và đọc lại sau khi Mi Fitness kết nối.")
                 .font(.caption).foregroundColor(.secondary)
             if ble.isInstallingWatchface {
                 ProgressView(value: ble.installProgress)
@@ -269,7 +272,7 @@ public struct ConnectionView: View {
                         catch { alertMessage = error.localizedDescription }
                     }
                 }
-                .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || syncEngine.isSyncing || ble.isUpdatingAppMenu)
+                .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || syncEngine.isSyncing || ble.isInstallingRpk || ble.isUpdatingAppMenu)
             }
             ShareLink(item: ble.launcherMenuReport) {
                 Label("Chia sẻ nhật ký mặt đồng hồ / ứng dụng", systemImage: "square.and.arrow.up")
@@ -322,15 +325,16 @@ public struct ConnectionView: View {
 
     private var syncSection: some View {
         Section("Đồng bộ văn bản (1 chiều: iPhone → Band)") {
-            Toggle("Tự động đồng bộ khi mở app & sửa bài", isOn: $repo.bandProfile.autoSyncEnabled)
+            Toggle("Tự đồng bộ QuickApp khi mở app & sửa bài", isOn: $repo.bandProfile.autoSyncEnabled)
+                .disabled(usesFaceReader)
                 .onChange(of: repo.bandProfile.autoSyncEnabled) { _ in repo.saveProfile() }
 
             Button {
                 onTriggerSync()
             } label: {
-                Label("Đồng bộ Delta Sync ngay (\(repo.syncEnabledNotes.count) bài)", systemImage: "arrow.triangle.2.circlepath")
+                Label(usesFaceReader ? "Đồng bộ mặt đồng hồ (\(repo.syncEnabledNotes.count) bài)" : "Đồng bộ Delta Sync ngay (\(repo.syncEnabledNotes.count) bài)", systemImage: "arrow.triangle.2.circlepath")
             }
-            .disabled(!ble.connectionState.isReady || ble.isProbing || syncEngine.isSyncing || ble.isUpdatingAppMenu)
+            .disabled(!ble.connectionState.isReady || ble.isProbing || syncEngine.isSyncing || ble.isInstallingRpk || ble.isUpdatingAppMenu)
 
             if syncEngine.isSyncing {
                 ProgressView(value: syncEngine.progress)

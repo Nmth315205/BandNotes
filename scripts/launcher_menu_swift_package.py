@@ -42,6 +42,8 @@ shutil.copyfile(repo / "ios-app/BandNotes/Services/CompanionProfile.swift", outp
 shutil.copyfile(repo / "ios-app/Tests/CompanionProfileTests.swift", output / "Tests/CompanionProfileTests.swift")
 shutil.copyfile(repo / "ios-app/BandNotes/Services/BandNotesWatchface.swift", output / "Sources/BandNotesWatchface.swift")
 shutil.copyfile(repo / "ios-app/Tests/WatchfaceProtocolTests.swift", output / "Tests/WatchfaceProtocolTests.swift")
+shutil.copyfile(repo / "ios-app/BandNotes/Services/FaceReaderContainer.swift", output / "Sources/FaceReaderContainer.swift")
+shutil.copyfile(repo / "ios-app/Tests/FaceReaderContainerTests.swift", output / "Tests/FaceReaderContainerTests.swift")
 (output / "Package.swift").write_text('''// swift-tools-version: 5.9
 import PackageDescription
 let package = Package(

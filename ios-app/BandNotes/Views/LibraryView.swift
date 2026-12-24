@@ -7,6 +7,7 @@ public struct LibraryView: View {
     @ObservedObject public var syncEngine: BandSyncEngine
     public let onTriggerSync: () -> Void
 
+    @AppStorage("BandNotes.faceReaderMode") private var usesFaceReader = true
     @State private var searchText: String = ""
     @State private var selectedFilter: String = "__ALL__"
     @State private var editingNote: NoteItem?
@@ -160,7 +161,7 @@ public struct LibraryView: View {
                         } label: {
                             Image(systemName: syncEngine.isSyncing ? "arrow.triangle.2.circlepath.circle.fill" : "arrow.triangle.2.circlepath")
                         }
-                        .disabled(syncEngine.isSyncing)
+                        .disabled(syncEngine.isSyncing || ble.isInstallingRpk)
                     }
                     Button {
                         isCreatingNew = true
@@ -211,7 +212,7 @@ public struct LibraryView: View {
     }
 
     private func autoSyncIfReady() {
-        if ble.connectionState.isReady && repo.bandProfile.autoSyncEnabled {
+        if !usesFaceReader && ble.connectionState.isReady && repo.bandProfile.autoSyncEnabled {
             onTriggerSync()
         }
     }

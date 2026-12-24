@@ -3,7 +3,7 @@ import XCTest
 
 final class WatchfaceResourceTests: XCTestCase {
     func testBundledFaceHasExpectedHeaderAndDigest() throws {
-        let url = try XCTUnwrap(Bundle.main.url(forResource: "BandNotes-Band9-launcher", withExtension: "face"))
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "BandNotes-Band9-reader", withExtension: "face"))
         let data = try Data(contentsOf: url)
         XCTAssertTrue(BandNotesWatchface.hasExpectedHeader(data))
         XCTAssertEqual(MiWearCrypto.hexString(MiWearCrypto.sha256(data)), BandNotesWatchface.sha256)

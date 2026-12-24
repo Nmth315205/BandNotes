@@ -4,6 +4,8 @@ public struct ContentView: View {
     @StateObject private var repo = NoteRepository()
     @StateObject private var ble = MiBandBLEManager()
     @StateObject private var syncEngine = BandSyncEngine()
+    @AppStorage("BandNotes.faceReaderMode") private var usesFaceReader = true
+    @State private var readerMessage: String?
     @State private var didAttemptAutoConnect = false
 
     public init() {}
@@ -30,6 +32,9 @@ public struct ContentView: View {
                 Label("Mi Band", systemImage: "applewatch.radiowaves.left.and.right")
             }
         }
+        .alert("Đồng bộ mặt đồng hồ", isPresented: Binding(get: { readerMessage != nil }, set: { if !$0 { readerMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(readerMessage ?? "") }
         .onChange(of: ble.bluetoothState) { newState in
             if newState == .poweredOn {
                 attemptAutoConnectAndSync()
@@ -38,7 +43,7 @@ public struct ContentView: View {
     }
 
     private func attemptAutoConnectAndSync() {
-        guard !didAttemptAutoConnect,
+        guard !usesFaceReader, !didAttemptAutoConnect,
               repo.bandProfile.autoSyncEnabled,
               let uuid = UUID(uuidString: repo.bandProfile.peripheralID),
               repo.bandProfile.authKeyHex.count == 32 else {
@@ -62,11 +67,19 @@ public struct ContentView: View {
     }
 
     private func triggerDeltaSync() {
+        guard !ble.isInstallingRpk, !syncEngine.isSyncing else { return }
         Task {
             do {
-                _ = try await syncEngine.syncNow(notes: repo.notes, ble: ble)
+                if usesFaceReader {
+                    let message = try await ble.installBandNotesWatchface(notes: repo.syncEnabledNotes)
+                    syncEngine.statusText = message
+                    readerMessage = message
+                } else {
+                    _ = try await syncEngine.syncNow(notes: repo.notes, ble: ble)
+                }
             } catch {
                 syncEngine.statusText = "Lỗi đồng bộ: \(error.localizedDescription)"
+                if usesFaceReader { readerMessage = error.localizedDescription }
                 ble.log("Lỗi đồng bộ: \(error.localizedDescription)")
             }
         }
