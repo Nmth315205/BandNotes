@@ -814,7 +814,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             guard existing.name.localizedCaseInsensitiveContains("BandNotes") else {
                 throw MiWearProtocolError.installFailed("ID mặt BandNotes đang thuộc mặt khác; chưa cài để tránh ghi đè.")
             }
-            return "Mặt BandNotes đã có trên vòng. Giữ lâu mặt đồng hồ hiện tại, vuốt chọn BandNotes v2 rồi chạm nút MỞ BANDNOTES."
+            return "Mặt BandNotes đã có trên vòng. Giữ lâu mặt đồng hồ hiện tại, vuốt chọn BandNotes v3 rồi chạm nút MỞ BANDNOTES."
         }
         log("[Watchface] Chuẩn bị cài mặt BandNotes \(BandNotesWatchface.id), \(data.count)B; giữ nguyên ghép đôi iPhone.")
         let prep = try await packetWaiter.wait(timeoutSeconds: 8, description: "Chuẩn bị cài mặt đồng hồ (4/4)", sending: {
@@ -865,7 +865,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
             throw MiWearProtocolError.installFailed("Danh sách sau cài chưa xác nhận mặt BandNotes và các mặt cũ. Hãy chia sẻ nhật ký.")
         }
         log("[Watchface] Đã xác nhận mặt BandNotes trong danh sách; nút mở trên firmware cần người dùng kiểm tra.")
-        return "Đã thấy mặt BandNotes trong danh sách của vòng. Giữ lâu mặt đồng hồ hiện tại, vuốt chọn BandNotes v2 rồi chạm MỞ BANDNOTES. Nếu không mở, gửi lại mã WF bên dưới nút; chưa xác nhận được chức năng mở trên firmware này."
+        return "Đã thấy mặt BandNotes trong danh sách của vòng. Giữ lâu mặt đồng hồ hiện tại, vuốt chọn BandNotes v3 rồi chạm MỞ BANDNOTES. Đây là mặt thử nghiệm nút hệ thống, chưa có giờ. Nếu không mở, thử nút BƯỚC CHÂN và báo kết quả cả hai nút; chức năng mở QuickApp trên firmware này chưa được xác nhận."
     }
 
     private var launcherBackupKey: String? {
@@ -878,7 +878,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
     }
 
     public var launcherMenuReport: String {
-        "BandNotes build 1.1.7\nModel: \(deviceInfo?.model ?? connectedPeripheralName)\nFirmware: \(deviceInfo?.firmware ?? "?")\nCompanion: \(activeCompanionProfile?.label ?? "Chưa kết nối")\n"
+        "BandNotes build 1.1.8\nModel: \(deviceInfo?.model ?? connectedPeripheralName)\nFirmware: \(deviceInfo?.firmware ?? "?")\nCompanion: \(activeCompanionProfile?.label ?? "Chưa kết nối")\n"
             + logs.reversed().filter { $0.contains("[Menu]") || $0.contains("[PhoneProfile]") || $0.contains("[Watchface]") }.joined(separator: "\n")
     }
 

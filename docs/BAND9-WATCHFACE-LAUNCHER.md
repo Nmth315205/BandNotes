@@ -1,3 +1,45 @@
+# 1.1.8 native action experiment after WF-02
+
+User verified: 1.1.7 face displays WF-02, reader still opens when syncing
+from the same iPhone. Therefore app installation and phone-side launch work;
+background shell acceptance does not prove the child command opened a QuickApp.
+Do not infer firmware blocking or that am exists from WF-02.
+
+The user also reported subsequent taps seem frozen. V2 suppressed repeat
+requests until resume; this is not evidence the first tap was lost.
+
+The new original v3 face has NO Lua widget or shell launcher. It uses EasyFace's
+public native image action naming: btn_[com.band11.notes]_RGBA and a separate
+btn_[steps]_RGBA control. Native handling replaces the custom one-shot latch.
+The compiler accepted standalone target and steps projects for DeviceType 366,
+then compiled the combined original face with no errors. This is compile-time
+validation only. The action-name documentation predates Band 9 and does NOT
+prove full package-name routing on M2345B1 firmware 2.3.98.
+
+ID: 366241228. Version: 65538. Label: BandNotes v3.
+This is a temporary launcher panel without a clock; never show a fake time.
+Old faces remain installed and the user can long-press to select another.
+The iPhone installer keeps the normal iOS bond, exact model guard, pinned
+resource digest and original working v8 RPK.
+
+Device check: install 1.1.8 over the app, install bundled face, select v3.
+Tap BandNotes. If it does not open, tap BƯỚC CHÂN and report whether Steps opens.
+If Steps works but BandNotes does not, native taps are working and this does
+not establish a supported QuickApp route. Do not request reset/re-pairing.
+No WF-02 or other Lua status is expected on the native v3 face.
+
+Build: python band9-watchface/build_native.py --output <NEW folder> --compiler <Compiler.exe>
+Only images and an XML project are supplied to the stock compiler. Historical
+Lua scripts/tests stay in this repository as v1/v2 references; their host tests
+do not validate the v3 native tap dispatch. Resource integrity and transfer
+protocol checks are exercised by the iOS test suite.
+
+References:
+- https://github.com/m0tral/EasyFace/wiki/Actions
+- https://www.bandbbs.cn/threads/16870/
+
+---
+
 # BandNotes watchface launcher 1.1.7: WF-01 follow-up
 
 The user installed 1.1.6 and tapped the face; the photo shows WF-01.
