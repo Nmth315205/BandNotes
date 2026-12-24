@@ -1,3 +1,35 @@
+# Public reference search follow-up (user requested autonomous retrieval)
+
+An accessible original Band 9 Toolbox binary was retrieved for read-only
+inspection from Sucharek233/MB10-Toolbox, orig_decomp/toolbox-561170-6b5468e222.bin.
+119708 bytes; SHA-256 f1f83a922aa5de92ad1c110ff37aa71b17d160da3299c2f1ab89be68455fdb31.
+Repository README attributes this original Band 9 file to Neux and the modified
+version to the repository author. It is retained only in work/, never installed,
+executed, or included in BandNotes outputs/source archives.
+
+The reference has no native action-table entries. Its published Lua source was
+reviewed; it supplies app hide/unhide/uninstall operations but did not establish
+an installed-QuickApp launch call suitable for BandNotes. Do not advertise the
+Toolbox file as a working BandNotes launcher.
+
+The public brigealong/miband9-face-packer explicitly rejects btn_/app_ features
+and does not supply the missing routing declaration. Other inspected Band 9
+watchface projects did not establish this route either. The old BandBBS slot
+launcher remains unavailable without login. No file access restrictions were
+bypassed, no protected metadata database was decoded, and no firmware or native
+memory modifications were attempted.
+
+Sources:
+- https://github.com/Sucharek233/MB10-Toolbox
+- https://github.com/Sucharek233/MB10-Toolbox/blob/master/orig_decomp/167210065/_lua/lua/main1.lua
+- https://github.com/brigealong/miband9-face-packer
+
+Result remains unresolved. No new device build is justified by these references.
+A reader implemented inside the face would be a separate product approach,
+requiring the user's preference and implementation/device validation.
+
+---
+
 # Device result: v3 native route is zero (not a working launcher)
 
 User tested 1.1.8: Steps opens, BandNotes does not. iPhone sync still opens
