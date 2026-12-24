@@ -256,7 +256,7 @@ public struct ConnectionView: View {
 
             Text("Giữ nguyên ghép đôi iPhone. Sau khi cài, giữ lâu mặt đồng hồ trên vòng, chọn BandNotes rồi chạm MỞ BANDNOTES. Không cần chọn ‘Kết nối điện thoại mới’.")
                 .font(.caption).foregroundColor(.secondary)
-            Text("Đây là mặt đồng hồ thử nghiệm cho Band 9 M2345B1, không tạo mục trong menu hệ thống. Nếu nút chưa mở được ứng dụng, mặt sẽ hiện mã WF-01; chức năng trên firmware 2.3.98 vẫn cần kiểm tra thực tế.")
+            Text("Đây là mặt đồng hồ thử nghiệm cho Band 9 M2345B1, không tạo mục trong menu hệ thống. Nếu nút chưa mở được ứng dụng, mặt sẽ hiện mã mã WF; chức năng trên firmware 2.3.98 vẫn cần kiểm tra thực tế.")
                 .font(.caption).foregroundColor(.secondary)
             if ble.isInstallingWatchface {
                 ProgressView(value: ble.installProgress)

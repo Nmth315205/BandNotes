@@ -15,6 +15,7 @@ root:add_flag(lvgl.FLAG.EVENT_BUBBLE) -- preserve the system long-press gesture
 
 local function image(parent, name, x, y, w, h)
     local obj = parent:Image { src = asset(name), x = x, y = y, w = w, h = h }
+    obj:clear_flag(lvgl.FLAG.CLICKABLE) -- let the button receive taps through its image
     obj:add_flag(lvgl.FLAG.EVENT_BUBBLE)
     return obj
 end
@@ -52,13 +53,23 @@ local launching = false
 button:onevent(lvgl.EVENT.SHORT_CLICKED, function()
     if launching then return end
     launching = true
-    local called, success = pcall(function()
-        return os.execute("am start com.band11.notes")
+    -- A foreground am command may wait for this UI thread. Request NSH
+    -- background execution; support still depends on the device's firmware.
+    -- This status means requested, never confirmed opened.
+    status:set { src = asset("requested") }
+    if type(os) ~= "table" or type(os.execute) ~= "function" then
+        status:set { src = asset("noapi") }
+        return
+    end
+    local called, success, reason, code = pcall(function()
+        return os.execute("am start com.band11.notes &")
     end)
-    launching = false
     -- Do not touch page widgets after a successful launch; the page may be gone.
-    if not called or (success ~= true and success ~= 0) then
-        status:set { src = asset("unsupported") }
+    if not called then
+        status:set { src = asset("apierror") }
+    elseif success ~= true and success ~= 0 then
+        local missing = (reason == "exit" and code == 127) or success == 127 or success == 32512
+        status:set { src = asset(missing and "nocommand" or "rejected") }
     end
 end)
 
@@ -66,5 +77,6 @@ function pageOnPause()
     for _, token in ipairs(subscriptions) do dataman.pause(token) end
 end
 function pageOnResume()
+    launching = false -- allow a new request only after leaving/resuming the face
     for _, token in ipairs(subscriptions) do dataman.resume(token) end
 end

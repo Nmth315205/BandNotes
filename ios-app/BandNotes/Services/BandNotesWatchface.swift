@@ -3,9 +3,9 @@ import Foundation
 // Public Xiaomi WatchFace protocol: type 4, Command.watch_face field 6.
 // This installer accepts only the bundled, original face for model M2345B1.
 enum BandNotesWatchface {
-    static let id = "366231226"
-    static let version: UInt64 = 65536
-    static let sha256 = "c7a9f27976f120ab570453695c7f8b626c37299eda04b7b6c0df965fdb278b88"
+    static let id = "366241227"
+    static let version: UInt64 = 65537
+    static let sha256 = "0b2a51e417347d153970ea5cc961112bf1d89debf86ace19119b1081848b9524"
 
     struct Item: Equatable {
         let id: String

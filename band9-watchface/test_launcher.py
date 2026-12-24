@@ -35,7 +35,12 @@ function dataman.pause(key) table.insert(paused,key) end
 function dataman.resume(key) table.insert(resumed,key) end
 function require(name) if name=='lvgl' then return lvgl end; if name=='dataman' then return dataman end; error(name) end
 SCRIPT_PATH='/face/lua/'
-os.execute=function(command) table.insert(calls,command); return true,'exit',0 end
+os.execute=function(command)
+  if command:sub(-2) ~= ' &' then error('foreground command would block the UI') end
+  table.insert(calls,command)
+  changesAtLaunch=objects[#objects].changes
+  return true,'exit',0
+end
 '''
 
 class LauncherTests(unittest.TestCase):
@@ -59,19 +64,47 @@ class LauncherTests(unittest.TestCase):
         lua = self.host()
         status = lua.globals().objects[len(lua.globals().objects)]
         self.button(lua).callback()
-        self.assertEqual(list(lua.globals().calls.values()), ["am start com.band11.notes"])
-        self.assertEqual(status.changes, 0)
+        self.assertEqual(list(lua.globals().calls.values()), ["am start com.band11.notes &"])
+        self.assertTrue(status.props.src.endswith('requested.png'))
+        self.assertEqual(status.changes, lua.globals().changesAtLaunch)
+
+    def test_repeated_taps_do_not_spawn_repeated_launches(self):
+        lua = self.host()
+        for _ in range(5): self.button(lua).callback()
+        self.assertEqual(len(lua.globals().calls), 1)
+        lua.globals().pageOnPause(); lua.globals().pageOnResume()
+        self.button(lua).callback()
+        self.assertEqual(len(lua.globals().calls), 2)
+
+    def test_button_artwork_does_not_capture_taps(self):
+        lua = self.host()
+        button = self.button(lua)
+        self.assertTrue(button.flags[3])
+        for _, obj in lua.globals().objects.items():
+            if obj.props.src:
+                self.assertIsNone(obj.flags[3])
 
     def test_missing_command_is_visible_and_does_not_retry(self):
         lua = self.host("function(cmd) table.insert(calls,cmd); return nil,'exit',127 end")
         self.button(lua).callback()
         self.assertEqual(len(lua.globals().calls), 1)
-        self.assertTrue(lua.globals().objects[len(lua.globals().objects)].props.src.endswith('unsupported.png'))
+        self.assertTrue(lua.globals().objects[len(lua.globals().objects)].props.src.endswith('nocommand.png'))
 
-    def test_missing_os_api_does_not_crash_the_face(self):
+    def test_api_exception_does_not_crash_the_face(self):
         lua = self.host("function(cmd) error('not supported') end")
         self.button(lua).callback()
-        self.assertTrue(lua.globals().objects[len(lua.globals().objects)].props.src.endswith('unsupported.png'))
+        self.assertTrue(lua.globals().objects[len(lua.globals().objects)].props.src.endswith('apierror.png'))
+
+    def test_missing_os_api_is_distinguished_from_command_failure(self):
+        lua = self.host('nil')
+        self.button(lua).callback()
+        self.assertEqual(len(lua.globals().calls), 0)
+        self.assertTrue(lua.globals().objects[len(lua.globals().objects)].props.src.endswith('noapi.png'))
+
+    def test_other_failure_is_not_reported_as_missing_command(self):
+        lua = self.host("function(cmd) return nil,'exit',1 end")
+        self.button(lua).callback()
+        self.assertTrue(lua.globals().objects[len(lua.globals().objects)].props.src.endswith('rejected.png'))
 
     def test_time_values_and_pause_resume(self):
         lua = self.host()

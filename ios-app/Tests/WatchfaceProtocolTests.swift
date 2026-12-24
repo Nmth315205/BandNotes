@@ -14,7 +14,7 @@ final class WatchfaceProtocolTests: XCTestCase {
         let info = try XCTUnwrap(face.first { $0.number == 6 }?.bytes.flatMap(ProtoReader.parse))
         XCTAssertEqual(info.first { $0.number == 1 }?.bytes, Data(BandNotesWatchface.id.utf8))
         XCTAssertEqual(info.first { $0.number == 2 }?.varint, 56412)
-        XCTAssertEqual(info.first { $0.number == 3 }?.varint, 65536)
+        XCTAssertEqual(info.first { $0.number == 3 }?.varint, 65537)
     }
 
     func testPrepareNeedsExplicitApprovalForExpectedID() throws {
@@ -60,7 +60,7 @@ final class WatchfaceProtocolTests: XCTestCase {
                         list.writeMessage(field: 1) {
                             $0.writeString(field: 1, value: id)
                             $0.writeString(field: 2, value: "Face " + id)
-                            $0.writeUInt64(field: 5, value: 65536)
+                            $0.writeUInt64(field: 5, value: 65537)
                         }
                     }
                 }
@@ -75,6 +75,7 @@ final class WatchfaceProtocolTests: XCTestCase {
     func testHeaderRejectsWrongIDVersionMagicAndShortFiles() {
         var data = Data(repeating: 0, count: 168)
         data.replaceSubrange(0..<4, with: [0x5a, 0xa5, 0x34, 0x12])
+        data[4] = 1
         data[6] = 1
         data.replaceSubrange(40..<49, with: Data(BandNotesWatchface.id.utf8))
         XCTAssertTrue(BandNotesWatchface.hasExpectedHeader(data))

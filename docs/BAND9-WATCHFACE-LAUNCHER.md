@@ -1,3 +1,45 @@
+# BandNotes watchface launcher 1.1.7: WF-01 follow-up
+
+The user installed 1.1.6 and tapped the face; the photo shows WF-01.
+This proves touch delivery and a failed/unsupported command result, but does
+not prove a timeout or missing am command. Do not claim the cause is known.
+
+The v2 face (ID 366241227, version 65537) requests only
+`am start com.band11.notes &`. NSH background execution avoids waiting for
+completion on the LVGL callback thread when the firmware supports it.
+There is no foreground fallback, automatic retry, alternate command, or
+change to pairing, firmware, notes, or app privileges. Duplicate taps are
+ignored until the face resumes. The new ID preserves the installed old face
+and avoids the installer's existing-face short circuit.
+
+Status is set before the launch request. No widgets are touched after an
+accepted return, because the page may be destroyed by a successful launch.
+Acceptance means only task submission, never proof the reader opened.
+
+- WF-02: request returned true/0, but user still sees the face; launch unverified.
+- WF-03: os.execute is unavailable.
+- WF-04: Lua command call raised an exception.
+- WF-05: exit status 127 / conventional encoded status 32512; command unavailable.
+- WF-06: another failure or unrecognized return; not assumed missing command.
+
+Normal iPhone BLE metadata and the working v8 RPK stay unchanged. The iPhone
+installer still checks pinned resource digest, exact model, old face retention,
+and explicit install confirmation. The user selects the visibly labeled
+BandNotes v2 face. Firmware 2.3.98 support remains unverified.
+
+Validation: nine host Lua tests cover fixed background command, no auto-launch,
+no post-acceptance widget changes, duplicate suppression, error classes,
+non-clickable artwork, time values and pause/resume. Host tests cannot prove
+firmware command support. Full iOS checks run in GitHub Actions.
+
+References:
+- https://nuttx.apache.org/docs/latest/applications/nsh/nsh.html
+- https://nuttx.apache.org/docs/12.2.0/applications/nsh/builtin.html
+
+---
+
+Historical 1.1.6 design (foreground command below is superseded):
+
 # BandNotes Band 9 watchface launcher (iPhone 1.1.6)
 
 The user approved a watchface button as an alternative to a native launcher
