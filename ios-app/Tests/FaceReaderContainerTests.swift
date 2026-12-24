@@ -9,7 +9,6 @@ final class FaceReaderContainerTests: XCTestCase {
     private func fixture() -> Data {
         var data = Data(repeating: 0,count: 288)
         data.replaceSubrange(0..<4,with: [0x5a,0xa5,0x34,0x12]);data[28]=1
-        put(UInt32(BandNotesWatchface.version),4,&data)
         data.replaceSubrange(40..<49,with: Data(BandNotesWatchface.id.utf8))
         put(2,216,&data);put(256,220,&data)
         for (i,file) in [("main.lua",Data("return 'immutable Lua'".utf8)),("index.dat",Data("BNR1\n0\n".utf8))].enumerated() {
@@ -27,30 +26,29 @@ final class FaceReaderContainerTests: XCTestCase {
     }
     func testSnapshotPreservesLuaIDsOldPayloadsAndOtherHeaderFields() throws {
         let base=fixture(), before=try FaceReaderContainer.entries(base)
-        let result=try FaceReaderContainer.repack(template: base,images: ["summary.png":png,"n01_title.png":png,"n01_001.png":png],pageCounts: [1],version: 100000)
+        let result=try FaceReaderContainer.repack(template: base,images: ["summary.png":png,"n01_title.png":png,"n01_001.png":png],pageCounts: [1])
         let after=try FaceReaderContainer.entries(result)
         XCTAssertEqual(after.first?.id,before.first?.id)
         XCTAssertEqual(after.first?.offset,before.first?.offset)
         XCTAssertEqual(after.first?.payload,before.first?.payload)
         XCTAssertEqual(result.subdata(in: 256..<base.count),base.subdata(in: 256..<base.count))
         XCTAssertEqual(result.subdata(in: 8..<216),base.subdata(in: 8..<216))
-        XCTAssertEqual(try FaceReaderContainer.word(result,4),100000)
+        XCTAssertEqual(result.subdata(in: 0..<216),base.subdata(in: 0..<216))
         XCTAssertEqual(String(data: try XCTUnwrap(after.first { $0.name.hasSuffix("index.dat") }?.payload),encoding: .utf8),"BNR1\n1\n1\n")
         XCTAssertEqual(Set(after.map(\.name)).count,after.count)
         XCTAssertTrue(after.allSatisfy { $0.offset % 4 == 0 })
     }
     func testEmptySnapshotRemovesAllNotesWithoutInventingPages() throws {
-        let result=try FaceReaderContainer.repack(template: fixture(),images: ["summary.png":png],pageCounts: [],version: 100000)
+        let result=try FaceReaderContainer.repack(template: fixture(),images: ["summary.png":png],pageCounts: [])
         let files=try FaceReaderContainer.entries(result)
         XCTAssertEqual(files.count,3)
         XCTAssertEqual(files.first { $0.name.hasSuffix("index.dat") }?.payload,Data("BNR1\n0\n".utf8))
     }
     func testRejectsUntrustedPathsMissingPagesAndAttemptsToReplaceCode() {
         for images in [["summary.png":png,"main.lua":png],["../main.lua":png],["summary.png":png]] {
-            XCTAssertThrowsError(try FaceReaderContainer.repack(template: fixture(),images: images,pageCounts: [1],version: 100000))
+            XCTAssertThrowsError(try FaceReaderContainer.repack(template: fixture(),images: images,pageCounts: [1]))
         }
-        XCTAssertThrowsError(try FaceReaderContainer.repack(template: fixture(),images: ["summary.png":Data([0])],pageCounts: [],version: 100000))
-        XCTAssertThrowsError(try FaceReaderContainer.repack(template: fixture(),images: ["summary.png":png],pageCounts: [],version: 1))
+        XCTAssertThrowsError(try FaceReaderContainer.repack(template: fixture(),images: ["summary.png":Data([0])],pageCounts: []))
     }
     func testRejectsOutOfBoundsTablesRecordsAndDuplicateIDs() {
         for (at,value) in [(220,UInt32.max),(216,257),(264,UInt32.max),(268,UInt32.max),(272,0x05000000)] {
@@ -61,8 +59,8 @@ final class FaceReaderContainerTests: XCTestCase {
     }
     func testRejectsTooMuchContentBeforeTransfer() {
         var huge=png;huge.append(Data(repeating: 0,count: 420000))
-        XCTAssertThrowsError(try FaceReaderContainer.repack(template: fixture(),images: ["summary.png":huge],pageCounts: [],version: 100000))
-        XCTAssertThrowsError(try FaceReaderContainer.repack(template: fixture(),images: [:],pageCounts: [41],version: 100000))
-        XCTAssertThrowsError(try FaceReaderContainer.repack(template: fixture(),images: [:],pageCounts: Array(repeating:1,count:11),version: 100000))
+        XCTAssertThrowsError(try FaceReaderContainer.repack(template: fixture(),images: ["summary.png":huge],pageCounts: []))
+        XCTAssertThrowsError(try FaceReaderContainer.repack(template: fixture(),images: [:],pageCounts: [41]))
+        XCTAssertThrowsError(try FaceReaderContainer.repack(template: fixture(),images: [:],pageCounts: Array(repeating:1,count:11)))
     }
 }

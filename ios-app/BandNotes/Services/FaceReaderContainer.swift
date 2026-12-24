@@ -70,9 +70,9 @@ enum FaceReaderContainer {
               result.contains(where: { $0.name == prefix + "index.dat" }) else { throw Failure.invalid }
         return result
     }
-    static func repack(template: Data, images: [String: Data], pageCounts: [Int], version: UInt32) throws -> Data {
+    static func repack(template: Data, images: [String: Data], pageCounts: [Int]) throws -> Data {
         guard pageCounts.count <= 10, pageCounts.allSatisfy({ (1...40).contains($0) }),
-              pageCounts.reduce(0,+) <= 40, version > UInt32(BandNotesWatchface.version) else { throw Failure.assets }
+              pageCounts.reduce(0,+) <= 40 else { throw Failure.assets }
         var expected: Set<String> = ["summary.png"]
         for (i,count) in pageCounts.enumerated() {
             expected.insert(String(format: "n%02d_title.png", i + 1))
@@ -111,7 +111,6 @@ enum FaceReaderContainer {
         guard output.count <= maxBytes else { throw Failure.tooLarge }
         let at = try section(template)
         put(UInt32(entries.count),into: &output,at: at); put(table,into: &output,at: at + 4)
-        put(version,into: &output,at: 4)
         _ = try self.entries(output)
         return output
     }

@@ -5,7 +5,7 @@ import Foundation
 enum BandNotesWatchface {
     static let id = "366241229"
     static let version: UInt64 = 65539
-    static let sha256 = "238a46d5bccc08980f4f7cc18992833c5f4573eda1d1f8ff99541fef99e2c99f"
+    static let sha256 = "ad4d41430124d19eb2fcb62010844c007472244955509ff8fcfb7e2b134b5c66"
 
     struct Item: Equatable {
         let id: String
@@ -22,7 +22,7 @@ enum BandNotesWatchface {
         return writer.data
     }
 
-    static func prepare(size: UInt32, version: UInt64 = version) -> Data {
+    static func prepare(size: UInt32, version: UInt64 = BandNotesWatchface.version) -> Data {
         command(4) { face in
             face.writeMessage(field: 6) { info in
                 info.writeString(field: 1, value: id)
@@ -83,6 +83,7 @@ enum BandNotesWatchface {
               String(data: data.subdata(in: 40..<58).prefix { $0 != 0 }, encoding: .ascii) == id else { return false }
         let bytes = Array(data.prefix(8))
         let value = UInt64(bytes[4]) | UInt64(bytes[5]) << 8 | UInt64(bytes[6]) << 16 | UInt64(bytes[7]) << 24
-        return value == version
+        // 0x04 is reserved in the stock compiler, not the transfer version.
+        return value == 0
     }
 }

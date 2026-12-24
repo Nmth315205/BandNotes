@@ -93,8 +93,6 @@ final class WatchfaceProtocolTests: XCTestCase {
     func testHeaderRejectsWrongIDVersionMagicAndShortFiles() {
         var data = Data(repeating: 0, count: 168)
         data.replaceSubrange(0..<4, with: [0x5a, 0xa5, 0x34, 0x12])
-        data[4] = 3
-        data[6] = 1
         data.replaceSubrange(40..<49, with: Data(BandNotesWatchface.id.utf8))
         XCTAssertTrue(BandNotesWatchface.hasExpectedHeader(data))
         var changed = data; changed[40] = 0x39

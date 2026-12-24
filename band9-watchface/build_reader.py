@@ -1,7 +1,7 @@
 """Compile our offline reader with the unmodified EasyFace compiler."""
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
-import argparse, hashlib, json, struct, subprocess
+import argparse, hashlib, json, subprocess
 import xml.etree.ElementTree as ET
 
 FACE_ID = "366241229"
@@ -56,9 +56,8 @@ def main():
     data=bytearray(result.read_bytes())
     assert data[:4]==bytes.fromhex('5aa53412') and len(data)>168
     data[40:58]=FACE_ID.encode().ljust(18,b'\0')
-    struct.pack_into('<I',data,4,65539)
     result.write_bytes(data)
-    report={'id':FACE_ID,'version':65539,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'physical_device_verified':False}
+    report={'id':FACE_ID,'prepare_version':65539,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'physical_device_verified':False}
     (compiled/'verification.json').write_text(json.dumps(report,indent=2))
     print(json.dumps(report,indent=2))
 

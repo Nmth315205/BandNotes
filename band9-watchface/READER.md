@@ -21,8 +21,8 @@ tap sync again; this is not Delta Sync. The legacy QuickApp mode remains opt-in.
 The stock EasyFace 4.51 compiler builds the immutable template with ID 366241229.
 `build_reader.py` requires a fresh directory. iPhone pins its SHA-256, appends only
 the reader's own PNG/manifest records and a replacement AppData table, retains all
-Lua entry IDs and original resource offsets, then updates the ordinary metadata
-version. It does not modify a signed/encrypted watchface or firmware. No checksum
+Lua entry IDs and original resource offsets, and keeps the stock header reserved bytes unchanged. The incrementing version
+is sent as PrepareInfo.version_code in the public transfer protocol. It does not modify a signed/encrypted watchface or firmware. No checksum
 or signature bypass is involved. Gen2 AppData reference:
 https://github.com/m0tral/UnpackMiColorFace/blob/master/Decompiler/FaceV2Decompiler.cs
 

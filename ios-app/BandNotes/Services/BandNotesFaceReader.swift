@@ -104,7 +104,7 @@ enum BandNotesFaceReader {
         let previous = UserDefaults.standard.integer(forKey: "BandNotes.readerVersion")
         let value = max(Int(now.timeIntervalSince1970),max(previous+1,Int(BandNotesWatchface.version)+1))
         guard let version = UInt32(exactly: value) else { throw Failure.render }
-        let data = try FaceReaderContainer.repack(template: template,images: images,pageCounts: counts,version: version)
+        let data = try FaceReaderContainer.repack(template: template,images: images,pageCounts: counts)
         UserDefaults.standard.set(value,forKey: "BandNotes.readerVersion")
         return Snapshot(data: data,version: version,noteCount: notes.count,pageCount: counts.reduce(0,+))
     }
